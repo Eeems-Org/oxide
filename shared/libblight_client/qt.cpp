@@ -471,11 +471,7 @@ syncAfterUpdateOffset() {
     offset = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (Client::IS_XOCHITL && compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x60; // vtable entry 24
-    } else {
-      offset = 0x60; // vtable entry 24
-    }
+    offset = 0x60; // vtable entry 24
 #elif defined(__aarch64__)
     offset = 0xc0; // vtable entry 24
 #else
@@ -525,11 +521,7 @@ ghostControlOffset() {
     offset = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (Client::IS_XOCHITL && compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x58; // vtable entry 22
-    } else {
-      offset = 0x58; // vtable entry 22
-    }
+    offset = 0x58; // vtable entry 22
 #elif defined(__aarch64__)
     offset = 0xb0; // vtable entry 22
 #else
@@ -706,17 +698,31 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
       );
       printMetaMethodsAndExit(metaObject);
     }
-    if (Client::isGhostControlEnabled()) {
-      if (index == scheduleGhostRemovalIndex) {
-        _DEBUG("EPFramebuffer::scheduleGhostRemoval()");
-        send_ghost_control(Blight::GhostControlMode::BlinkLater);
-        return -1;
+    static int metaCount = -2;
+    if (metaCount == -2) {
+      static auto QMetaObject_superClass =
+        cast_function<void* (*)(void*)>("_ZNK11QMetaObject10superClassEv");
+      static auto QMetaObject_propertyCount =
+        cast_function<int (*)(void*)>("_ZNK11QMetaObject13propertyCountEv");
+      static auto QMetaObject_methodCount =
+        cast_function<int (*)(void*)>("_ZNK11QMetaObject11methodCountEv");
+      metaCount = QMetaObject_propertyCount(metaObject) +
+                  QMetaObject_methodCount(metaObject);
+      auto* superClass = QMetaObject_superClass(metaObject);
+      if (superClass != nullptr) {
+        metaCount -= QMetaObject_propertyCount(superClass) +
+                     QMetaObject_methodCount(superClass);
       }
-      if (index == clearGhostingIndex) {
-        _DEBUG("EPFramebuffer::clearGhosting()");
-        send_ghost_control(Blight::GhostControlMode::BlinkNow);
-        return -1;
-      }
+    }
+    if (index == scheduleGhostRemovalIndex) {
+      _DEBUG("EPFramebuffer::scheduleGhostRemoval()");
+      send_ghost_control(Blight::GhostControlMode::BlinkLater);
+      return index - metaCount;
+    }
+    if (index == clearGhostingIndex) {
+      _DEBUG("EPFramebuffer::clearGhosting()");
+      send_ghost_control(Blight::GhostControlMode::BlinkNow);
+      return index - metaCount;
     }
   }
   return func(this_ptr, type, index, argv);
