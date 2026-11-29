@@ -446,11 +446,7 @@ swapBuffersOffset() {
     offset = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x5c; // vtable entry 23
-    } else {
-      offset = 0x5c; // vtable entry 23
-    }
+    offset = 0x5c; // vtable entry 23
 #elif defined(__aarch64__)
     offset = 0xb8; // vtable entry 23
 #else
@@ -1198,7 +1194,7 @@ hook_swapBuffers_xochitl_3_29(
   const void* contentMap_screenModeMap,
   int flags
 ) {
-  _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...) (xochitl 3.29)");
+  _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
     return;
@@ -1216,42 +1212,30 @@ hook_swapBuffers_xochitl_3_29(
   }
   _DEBUG("swapBuffers_QRegion: region: %s", Qt::repr_qregion(region).c_str());
   auto regions = static_cast<void* const*>(contentMap_screenModeMap);
-  auto slot_remap = reinterpret_cast<const int32_t*>(regions + 7);
   auto updateMode = static_cast<Blight::UpdateMode>(flags);
   for (; dit != dend; dit++) {
     update_buffers(*dit);
-    for (int modeId = 6; modeId >= Blight::WaveformMode::UltraFast; modeId--) {
-      int slot = slot_remap[modeId];
-      auto* region = regions[slot];
-      if (region == nullptr || !Qt::region_rect_overlaps(dit, region)) {
+    for (int modeId = Blight::WaveformMode::Full;
+         modeId >= Blight::WaveformMode::UltraFast;
+         modeId--) {
+      auto* region = regions[modeId];
+      if (region == nullptr || !Qt::region_rect_overlaps(dit, &region)) {
         continue;
       }
-      Blight::ContentType contentType = Blight::ContentType::Color;
-      Blight::WaveformMode waveform;
-      if (modeId == 6) {
-        waveform = Blight::WaveformMode::Full;
-      } else {
-        waveform = (Blight::WaveformMode)modeId;
-        switch (waveform) {
-          case Blight::WaveformMode::UltraFast:
-          case Blight::WaveformMode::Fast:
-          case Blight::WaveformMode::UI:
-            contentType = Blight::ContentType::Monochrome;
-            break;
-          case Blight::WaveformMode::Animate:
-          case Blight::WaveformMode::Content:
-          case Blight::WaveformMode::Full:
-            contentType = Blight::ContentType::Color;
-            break;
-        }
-      }
-      repaint(dit, waveform, contentType, updateMode);
+      repaint(
+        dit,
+        (Blight::WaveformMode)modeId,
+        Blight::ContentType::Color,
+        updateMode
+      );
       break;
     }
+    // TODO handle LastScreenMode
     if (
       Client::isGhostControlEnabled() &&
       (flags & Blight::UpdateMode::PenUpdate) != 0
     ) {
+      // TODO handle pen updates separately like xochitl does
       send_ghost_control(
         (flags & Blight::UpdateMode::AnimationUpdate)
           ? Blight::GhostControlMode::BlinkLater
