@@ -71,14 +71,6 @@ OxideBackingStore::flush(
     ) {
       QPainter(previousBuffer()).drawImage(image.rect(), image);
     }
-    static QImage* (*renderTarget)() =
-      (QImage * (*)()) dlsym(RTLD_DEFAULT, "__RENDER_TARGET");
-    if (
-      renderTarget != nullptr && renderTarget() != nullptr &&
-      !renderTarget()->isNull()
-    ) {
-      QPainter(renderTarget()).drawImage(image.rect(), image);
-    }
   }
 }
 

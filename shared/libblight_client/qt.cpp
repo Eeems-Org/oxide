@@ -989,8 +989,8 @@ drawImage(const Qt::QRectFLayout& rectF, void* source, void* target) {
 #else
   char painter[128] = {};
 #endif
-  qPainterFuncs.constructor(painter, source);
-  qPainterFuncs.drawImage(painter, &rectF, target, &rectF, 0);
+  qPainterFuncs.constructor(painter, target);
+  qPainterFuncs.drawImage(painter, &rectF, source, &rectF, 0);
   qPainterFuncs.destructor(painter);
 }
 
@@ -1019,14 +1019,14 @@ update_buffers(const Qt::QRectLayout& rect) {
     return;
   }
 #if defined(__aarch64__)
-  alignas(16) char qimage[128] = {};
+  alignas(16) char frameBuffer[128] = {};
 #elif defined(__arm__)
-  alignas(8) char qimage[128] = {};
+  alignas(8) char frameBuffer[128] = {};
 #else
-  char qimage[128] = {};
+  char frameBuffer[128] = {};
 #endif
   qImageFuncs.constructor(
-    qimage,
+    frameBuffer,
     reinterpret_cast<char*>(FB::buffer->data),
     FB::buffer->width,
     FB::buffer->height,
@@ -1041,8 +1041,8 @@ update_buffers(const Qt::QRectLayout& rect) {
     static_cast<double>(rect.right - rect.left + 1),
     static_cast<double>(rect.bottom - rect.top + 1)
   };
-  drawImage(rectF, qimage, renderTarget);
-  qImageFuncs.destructor(qimage);
+  drawImage(rectF, renderTarget, frameBuffer);
+  qImageFuncs.destructor(frameBuffer);
 }
 
 /*!
