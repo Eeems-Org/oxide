@@ -62,15 +62,16 @@ OxideBackingStore::flush(
       Oxide::QML::getSingleton()->updateMode()
     );
   }
-  if (shareBackingStore()) {
-    static QImage* (*previousBuffer)() =
-      (QImage * (*)()) dlsym(RTLD_DEFAULT, "__PREVIOUS_BUFFER");
-    if (
-      previousBuffer != nullptr && previousBuffer() != nullptr &&
-      !previousBuffer()->isNull()
-    ) {
-      QPainter(previousBuffer()).drawImage(image.rect(), image);
-    }
+  if (!shareBackingStore()) {
+    return;
+  }
+  static QImage* (*previousBuffer)() =
+    (QImage * (*)()) dlsym(RTLD_DEFAULT, "__PREVIOUS_BUFFER");
+  if (
+    previousBuffer != nullptr && previousBuffer() != nullptr &&
+    !previousBuffer()->isNull()
+  ) {
+    QPainter(previousBuffer()).drawImage(image.rect(), image);
   }
 }
 
@@ -86,9 +87,15 @@ OxideBackingStore::resize(const QSize& size, const QRegion& region) {
   }
   auto connection = Blight::connection();
   if (shareBackingStore()) {
+    if (debug()) {
+      qDebug() << "OxideBackingStore::rezize shareBackingStore enabled";
+    }
     static Blight::shared_buf_t (*blightBuffer)() =
       (Blight::shared_buf_t (*)())dlsym(RTLD_DEFAULT, "__BLIGHT_BUFFER");
     if (blightBuffer != nullptr) {
+      if (debug()) {
+        qDebug() << "OxideBackingStore::rezize buffer missing, getting";
+      }
       mBuffer = blightBuffer();
       image = QImage(
         mBuffer->data,
@@ -125,9 +132,6 @@ OxideBackingStore::resize(const QSize& size, const QRegion& region) {
       }
     }
   }
-  if (debug()) {
-    qDebug() << "OxideBackingStore::rezize creating new buffer";
-  }
   bool ok;
   auto format = (QImage::Format)window()->property("WA_FORMAT").toInt(&ok);
   if (!ok || !format) {
@@ -135,6 +139,9 @@ OxideBackingStore::resize(const QSize& size, const QRegion& region) {
   }
   QImage blankImage(size, format);
   if (mBuffer == nullptr) {
+    if (debug()) {
+      qDebug() << "OxideBackingStore::rezize creating new buffer";
+    }
     auto maybe = Blight::createBuffer(
       window()->x(),
       window()->y(),
@@ -163,7 +170,10 @@ OxideBackingStore::resize(const QSize& size, const QRegion& region) {
     }
     mBuffer = buffer;
   } else {
-    blankImage.fill(Qt::transparent);
+    if (debug()) {
+      qDebug() << "OxideBackingStore::rezize updating buffer";
+    }
+    blankImage.fill(blankImage.hasAlphaChannel() ? Qt::transparent : Qt::white);
     QPainter p(&blankImage);
     p.drawImage(blankImage.rect(), image, image.rect());
     p.end();
