@@ -156,13 +156,15 @@ OxideBackingStore::resize(const QSize& size, const QRegion& region) {
       return;
     }
     auto buffer = maybe.value();
-    QImage(
+    QImage bufferImage(
       buffer->data,
       buffer->width,
       buffer->height,
       (QImage::Format)buffer->format
-    )
-      .fill(Qt::transparent);
+    );
+    bufferImage.fill(
+      bufferImage.hasAlphaChannel() ? Qt::transparent : Qt::white
+    );
     Blight::addSurface(buffer);
     if (!buffer->surface) {
       qWarning() << "Failed to create surface:" << strerror(errno);
