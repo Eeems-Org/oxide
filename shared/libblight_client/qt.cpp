@@ -700,17 +700,9 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     }
     static int metaCount = -2;
     if (metaCount == -2) {
-      static auto* QMetaObject_propertyCount =
-        cast_function<int (*)(void*)>("_ZNK11QMetaObject13propertyCountEv");
       static auto* QMetaObject_methodCount =
         cast_function<int (*)(void*)>("_ZNK11QMetaObject11methodCountEv");
-      metaCount = QMetaObject_propertyCount(metaObject) +
-                  QMetaObject_methodCount(metaObject);
-      void* superClass = *reinterpret_cast<void**>(metaObject);
-      if (superClass != nullptr) {
-        metaCount -= QMetaObject_propertyCount(superClass) +
-                     QMetaObject_methodCount(superClass);
-      }
+      metaCount = QMetaObject_methodCount(metaObject);
     }
     if (index == scheduleGhostRemovalIndex) {
       _DEBUG("EPFramebuffer::scheduleGhostRemoval()");
