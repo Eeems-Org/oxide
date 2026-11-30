@@ -1584,67 +1584,69 @@ hook_check_candidate() {
       vtable,
       func_swapBuffers_qregion
     );
-    void* hookfunc;
-    if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      hookfunc = Client::IS_XOCHITL
-                   ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_29)
-                   : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
-    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      hookfunc = Client::IS_XOCHITL
-                   ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_28)
-                   : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
-    } else {
-      hookfunc =
-        Client::IS_XOCHITL
-          ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_legacy)
-          : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper_legacy);
-    }
-    install_hook(func_swapBuffers_qregion, hookfunc);
-    _DEBUG(
-      "Hooked swapBuffers(QRegion,...) at %p with offset=0x%x",
-      func_swapBuffers_qregion,
-      swapBuffersOffset()
-    );
-    void** func_syncAfterUpdate = vtable_ptr(vtable, syncAfterUpdateOffset());
-    if (func_syncAfterUpdate != nullptr && *func_syncAfterUpdate != nullptr) {
-      install_hook(
-        *func_syncAfterUpdate, reinterpret_cast<void*>(&hook_syncAfterUpdate)
-      );
+    if (Client::isQtHookEnabled()) {
+      void* hookfunc;
+      if (compareOSVersion(3, 29, 0, 0) >= 0) {
+        hookfunc = Client::IS_XOCHITL
+                     ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_29)
+                     : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
+      } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+        hookfunc = Client::IS_XOCHITL
+                     ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_28)
+                     : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
+      } else {
+        hookfunc =
+          Client::IS_XOCHITL
+            ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_legacy)
+            : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper_legacy);
+      }
+      install_hook(func_swapBuffers_qregion, hookfunc);
       _DEBUG(
-        "Hooked syncAfterUpdate at %p with offset=0x%x",
-        func_syncAfterUpdate,
-        syncAfterUpdateOffset()
+        "Hooked swapBuffers(QRegion,...) at %p with offset=0x%x",
+        func_swapBuffers_qregion,
+        swapBuffersOffset()
       );
-    } else {
-      _WARN("syncAfterUpdate vtable entry is null, cannot hook");
-    }
-    void** func_ghostControl = vtable_ptr(vtable, ghostControlOffset());
-    if (func_ghostControl != nullptr && *func_ghostControl != nullptr) {
-      install_hook_ptr(
-        func_ghostControl, reinterpret_cast<void*>(hook_ghostControl)
-      );
-      _DEBUG(
-        "Hooked ghostControl at %p with offset=0x%x",
-        func_ghostControl,
-        ghostControlOffset()
-      );
-    } else {
-      _WARN("ghostControl vtable entry is null, skipping hook");
-    }
-    void** func_metacall = vtable_ptr(vtable, qtMetacallOffset());
-    if (func_metacall != nullptr && *func_metacall != nullptr) {
-      originalQtMetacall = *func_metacall;
-      install_hook_ptr(
-        func_metacall, reinterpret_cast<void*>(hook_qt_metacall)
-      );
-      _DEBUG(
-        "Hooked qt_metacall at %p with offset=0x%x and original=%p",
-        func_metacall,
-        qtMetacallOffset(),
-        originalQtMetacall
-      );
-    } else {
-      _WARN("qt_metacall vtable entry is null, skipping hook");
+      void** func_syncAfterUpdate = vtable_ptr(vtable, syncAfterUpdateOffset());
+      if (func_syncAfterUpdate != nullptr && *func_syncAfterUpdate != nullptr) {
+        install_hook(
+          *func_syncAfterUpdate, reinterpret_cast<void*>(&hook_syncAfterUpdate)
+        );
+        _DEBUG(
+          "Hooked syncAfterUpdate at %p with offset=0x%x",
+          func_syncAfterUpdate,
+          syncAfterUpdateOffset()
+        );
+      } else {
+        _WARN("syncAfterUpdate vtable entry is null, cannot hook");
+      }
+      void** func_ghostControl = vtable_ptr(vtable, ghostControlOffset());
+      if (func_ghostControl != nullptr && *func_ghostControl != nullptr) {
+        install_hook_ptr(
+          func_ghostControl, reinterpret_cast<void*>(hook_ghostControl)
+        );
+        _DEBUG(
+          "Hooked ghostControl at %p with offset=0x%x",
+          func_ghostControl,
+          ghostControlOffset()
+        );
+      } else {
+        _WARN("ghostControl vtable entry is null, skipping hook");
+      }
+      void** func_metacall = vtable_ptr(vtable, qtMetacallOffset());
+      if (func_metacall != nullptr && *func_metacall != nullptr) {
+        originalQtMetacall = *func_metacall;
+        install_hook_ptr(
+          func_metacall, reinterpret_cast<void*>(hook_qt_metacall)
+        );
+        _DEBUG(
+          "Hooked qt_metacall at %p with offset=0x%x and original=%p",
+          func_metacall,
+          qtMetacallOffset(),
+          originalQtMetacall
+        );
+      } else {
+        _WARN("qt_metacall vtable entry is null, skipping hook");
+      }
     }
     void* empty = nullptr;
     epframebufferInstance.compare_exchange_strong(

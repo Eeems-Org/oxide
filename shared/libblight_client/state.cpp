@@ -217,6 +217,10 @@ namespace Client {
     static bool enabled = getenv("OXIDE_PRELOAD_FORCE_QT") != nullptr;
     return enabled;
   }
+  bool isQtHookEnabled() {
+    static bool enabled = getenv("OXIDE_PRELOAD_DISABLE_QT_HOOK") == nullptr;
+    return enabled;
+  }
   bool isGhostControlEnabled() {
     static bool enabled = getenv("OXIDE_PRELOAD_GHOST_CONTROL") != nullptr;
     return enabled;
