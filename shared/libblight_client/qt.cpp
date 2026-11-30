@@ -664,7 +664,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     static int scheduleGhostRemovalIndex = -2;
     void* metaObject = epframebufferMetaObject();
     if (scheduleGhostRemovalIndex == -2) {
-      static auto QMetaObject_indexOfMethod =
+      static auto* QMetaObject_indexOfMethod =
         cast_function<int (*)(void*, const char*)>(
           "_ZNK11QMetaObject13indexOfMethodEPKc"
         );
@@ -672,7 +672,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
         QMetaObject_indexOfMethod(metaObject, "scheduleGhostRemoval()");
     }
     if (scheduleGhostRemovalIndex == -1) {
-      auto QMetaObject_className =
+      static auto* QMetaObject_className =
         cast_function<const char* (*)(void*)>("_ZNK11QMetaObject9classNameEv");
       _CRIT(
         "Failed to get %s::scheduleGhostRemoval() index",
@@ -682,7 +682,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     }
     static int clearGhostingIndex = -2;
     if (clearGhostingIndex == -2) {
-      static auto QMetaObject_indexOfMethod =
+      static auto* QMetaObject_indexOfMethod =
         cast_function<int (*)(void*, const char*)>(
           "_ZNK11QMetaObject13indexOfMethodEPKc"
         );
@@ -690,7 +690,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
         QMetaObject_indexOfMethod(metaObject, "clearGhosting()");
     }
     if (clearGhostingIndex == -1) {
-      auto QMetaObject_className =
+      static auto* QMetaObject_className =
         cast_function<const char* (*)(void*)>("_ZNK11QMetaObject9classNameEv");
       _CRIT(
         "Failed to get %s::clearGhosting() index",
@@ -700,15 +700,13 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     }
     static int metaCount = -2;
     if (metaCount == -2) {
-      static auto QMetaObject_superClass =
-        cast_function<void* (*)(void*)>("_ZNK11QMetaObject10superClassEv");
-      static auto QMetaObject_propertyCount =
+      static auto* QMetaObject_propertyCount =
         cast_function<int (*)(void*)>("_ZNK11QMetaObject13propertyCountEv");
-      static auto QMetaObject_methodCount =
+      static auto* QMetaObject_methodCount =
         cast_function<int (*)(void*)>("_ZNK11QMetaObject11methodCountEv");
       metaCount = QMetaObject_propertyCount(metaObject) +
                   QMetaObject_methodCount(metaObject);
-      auto* superClass = QMetaObject_superClass(metaObject);
+      void* superClass = *reinterpret_cast<void**>(metaObject);
       if (superClass != nullptr) {
         metaCount -= QMetaObject_propertyCount(superClass) +
                      QMetaObject_methodCount(superClass);

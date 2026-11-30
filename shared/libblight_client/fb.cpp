@@ -331,7 +331,10 @@ namespace FB {
   void print_offset(fb_var_screeninfo* screenInfo) {
     _DEBUG(
       "\n"
+      "res_virtual: %dx%d\n"
       "offset: %d, %d\n",
+      screenInfo->xres_virtual,
+      screenInfo->yres_virtual,
       screenInfo->xoffset,
       screenInfo->yoffset
     );
