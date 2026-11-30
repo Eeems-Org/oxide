@@ -62,10 +62,23 @@ OxideBackingStore::flush(
       Oxide::QML::getSingleton()->updateMode()
     );
   }
-  static QImage* (*previousBuffer)() =
-    (QImage * (*)()) dlsym(RTLD_DEFAULT, "__PREVIOUS_BUFFER");
-  if (previousBuffer != nullptr && previousBuffer() != nullptr) {
-    QPainter(previousBuffer()).drawImage(image.rect(), image);
+  if (shareBackingStore()) {
+    static QImage* (*previousBuffer)() =
+      (QImage * (*)()) dlsym(RTLD_DEFAULT, "__PREVIOUS_BUFFER");
+    if (
+      previousBuffer != nullptr && previousBuffer() != nullptr &&
+      !previousBuffer()->isNull()
+    ) {
+      QPainter(previousBuffer()).drawImage(image.rect(), image);
+    }
+    static QImage* (*renderTarget)() =
+      (QImage * (*)()) dlsym(RTLD_DEFAULT, "__RENDER_TARGET");
+    if (
+      renderTarget != nullptr && renderTarget() != nullptr &&
+      !renderTarget()->isNull()
+    ) {
+      QPainter(renderTarget()).drawImage(image.rect(), image);
+    }
   }
 }
 

@@ -70,4 +70,7 @@ __asm__(".symver _ZN6QImageC1Ev, _ZN6QImageC1Ev@Qt_6");
 
 __attribute__((visibility("default"))) void*
 __PREVIOUS_BUFFER();
+
+__attribute__((visibility("default"))) void*
+__RENDER_TARGET();
 }

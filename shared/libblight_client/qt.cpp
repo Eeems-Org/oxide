@@ -978,6 +978,23 @@ dump_buffers() {
 }
 
 void
+drawImage(const Qt::QRectFLayout& rectF, void* source, void* target) {
+  if (target == nullptr) {
+    return;
+  }
+#if defined(__aarch64__)
+  alignas(16) char painter[128] = {};
+#elif defined(__arm__)
+  alignas(8) char painter[128] = {};
+#else
+  char painter[128] = {};
+#endif
+  qPainterFuncs.constructor(painter, source);
+  qPainterFuncs.drawImage(painter, &rectF, target, &rectF, 0);
+  qPainterFuncs.destructor(painter);
+}
+
+void
 update_buffers(const Qt::QRectLayout& rect) {
   resolve_qimage_funcs();
   if (!qImageFuncs.ok) {
@@ -1018,22 +1035,13 @@ update_buffers(const Qt::QRectLayout& rect) {
     nullptr,
     nullptr
   );
-#if defined(__aarch64__)
-  alignas(16) char painter[128] = {};
-#elif defined(__arm__)
-  alignas(8) char painter[128] = {};
-#else
-  char painter[128] = {};
-#endif
-  qPainterFuncs.constructor(painter, qimage);
   Qt::QRectFLayout rectF{
     static_cast<double>(rect.left),
     static_cast<double>(rect.top),
     static_cast<double>(rect.right - rect.left + 1),
     static_cast<double>(rect.bottom - rect.top + 1)
   };
-  qPainterFuncs.drawImage(painter, &rectF, renderTarget, &rectF, 0);
-  qPainterFuncs.destructor(painter);
+  drawImage(rectF, qimage, renderTarget);
   qImageFuncs.destructor(qimage);
 }
 
@@ -1776,4 +1784,13 @@ __PREVIOUS_BUFFER() {
     return nullptr;
   }
   return static_cast<char*>(epframebuffer) + previousBufferOffset();
+}
+
+void*
+__RENDER_TARGET() {
+  void* epframebuffer = epframebufferInstance.load(std::memory_order_acquire);
+  if (epframebuffer == nullptr) {
+    return nullptr;
+  }
+  return static_cast<char*>(epframebuffer) + renderTargetOffset();
 }
