@@ -147,17 +147,14 @@ namespace Qt {
     auto end_fn = qregion_end();
     if (begin_fn == nullptr || end_fn == nullptr) {
       _DEBUG("qregion_intersects: qregion_begin/end is NULL");
-      intersected.push_back(*rect);
       return intersected;
     }
     if (region == nullptr) {
-      intersected.push_back(*rect);
       return intersected;
     }
     auto it = begin_fn(region);
     auto end = end_fn(region);
     if (it == nullptr || end == nullptr) {
-      intersected.push_back(*rect);
       return intersected;
     }
     for (; it != end; ++it) {
