@@ -80,8 +80,8 @@ namespace Qt {
     }
     for (; rit != rend; rit++) {
       if (
-        rect->left < rit->right && rect->right > rit->left &&
-        rect->top < rit->bottom && rect->bottom > rit->top
+        rect->left <= rit->right && rect->right >= rit->left &&
+        rect->top <= rit->bottom && rect->bottom >= rit->top
       ) {
         return true;
       }
