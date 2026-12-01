@@ -44,12 +44,15 @@ namespace Oxide {
   }
 
   bool IPC::start() {
+    if (!QFileInfo(m_lockPath).dir().mkpath(".")) {
+      O_WARNING("IPC: failed to create directory for " << m_lockPath);
+      return false;
+    }
     m_lockFd = tryGetLock(m_lockPath.toUtf8().constData());
     if (m_lockFd < 0) {
       O_WARNING("IPC: failed to acquire lock for " << m_name);
       return false;
     }
-
     m_server = new QLocalServer(this);
     QFile::remove(m_socketPath);
     if (!m_server->listen(m_socketPath)) {
@@ -64,7 +67,6 @@ namespace Oxide {
       delete server;
       return false;
     }
-
     O_WARNING("IPC: server started for " << m_name << " at " << m_socketPath);
     connect(m_server, &QLocalServer::newConnection, this, [this]() {
       QLocalSocket* socket = m_server->nextPendingConnection();
