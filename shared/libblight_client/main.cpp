@@ -493,7 +493,7 @@ __attribute__((visibility("default"))) ssize_t
 __read_chk(int fd, void* buf, size_t count, size_t buflen) {
   _DEBUG("__read_chk %d %p %d %zu", fd, buf, count, buflen);
   if (Client::INITIALIZED && Client::isInputEnabled() && Input::isInputFd(fd)) {
-    return Input::read(fd, buf, count);
+    return Input::read(fd, buf, count, buflen);
   }
   return Libc::__read_chk(fd, buf, count, buflen);
 }

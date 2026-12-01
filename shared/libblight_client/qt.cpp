@@ -79,14 +79,15 @@ namespace Qt {
       return false;
     }
     for (; rit != rend; rit++) {
-      if (
-        rect->left <= rit->right && rect->right >= rit->left &&
-        rect->top <= rit->bottom && rect->bottom >= rit->top
-      ) {
+      if (rect_overlaps(rect, rit)) {
         return true;
       }
     }
     return false;
+  }
+  bool rect_overlaps(const QRectLayout* rect1, const QRectLayout* rect2) {
+    return rect1->left <= rect2->right && rect1->right >= rect2->left &&
+           rect1->top <= rect2->bottom && rect1->bottom >= rect2->top;
   }
   std::string repr_qrect(const Qt::QRectLayout* rect) {
     std::ostringstream stream;
@@ -1231,8 +1232,7 @@ hook_swapBuffers_xochitl_3_29(
         continue;
       }
       for (; mode_it != mode_end; ++mode_it) {
-        if (!(dit->left <= mode_it->right && dit->right >= mode_it->left &&
-              dit->top <= mode_it->bottom && dit->bottom >= mode_it->top)) {
+        if (!Qt::rect_overlaps(dit, mode_it)) {
           continue;
         }
         Qt::QRectLayout rect{

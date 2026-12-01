@@ -22,6 +22,7 @@ namespace Qt {
   qregion_begin_t qregion_begin();
   qregion_end_t qregion_end();
   bool region_rect_overlaps(const QRectLayout* rect, const void* region);
+  bool rect_overlaps(const QRectLayout* rect1, const QRectLayout* rect2);
   std::string repr_qrect(const Qt::QRectLayout* rect);
   std::string repr_qregion(const void* region);
 }
