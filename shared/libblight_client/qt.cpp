@@ -152,9 +152,10 @@ namespace Qt {
     if (region == nullptr) {
       return intersected;
     }
-    auto it = begin_fn(region);
-    auto end = end_fn(region);
+    auto it = begin_fn(&region);
+    auto end = end_fn(&region);
     if (it == nullptr || end == nullptr) {
+      intersected.push_back(*rect);
       return intersected;
     }
     for (; it != end; ++it) {
@@ -1253,7 +1254,7 @@ hook_swapBuffers_xochitl_3_29(
   auto update_mode = static_cast<Blight::UpdateMode>(flags);
   auto* mask_region = regions[Blight::WaveformMode::Full + 1];
   for (; dit != dend; ++dit) {
-    for (const auto& rect : Qt::qregion_intersects(&mask_region, dit)) {
+    for (const auto& rect : Qt::qregion_intersects(mask_region, dit)) {
       update_buffers(rect);
       for (int modeId = Blight::WaveformMode::Full;
            modeId >= Blight::WaveformMode::UltraFast;
