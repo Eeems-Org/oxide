@@ -1,10 +1,10 @@
 #include "state.h"
 #include "fb.h"
+#include "libc.h"
 
+#include <asm-generic/fcntl.h>
 #include <cstdlib>
-#include <fstream>
-#include <ios>
-#include <iostream>
+#include <cstring>
 #include <libblight/debug.h>
 #include <libblight/types.h>
 #include <string>
@@ -59,10 +59,27 @@ namespace Client {
       FAILED_INIT = false;
       return false;
     }
-    std::ios_base::Init i;
-    std::ifstream deviceIdFile{"/sys/devices/soc0/machine"};
+    int fd = Libc::open("/sys/devices/soc0/machine", O_RDONLY);
     std::string deviceId;
-    std::getline(deviceIdFile, deviceId);
+    if (fd < 0) {
+      _WARN("Unable to determine machine %s", ::strerror(errno));
+      deviceId = "unknown";
+    } else {
+      char buffer[4096];
+      ssize_t bytes = Libc::read(fd, buffer, sizeof(buffer) - 1);
+      Libc::close(fd);
+      if (bytes > 0) {
+        buffer[bytes] = '\0';
+        char* newline = strchr(buffer, '\n');
+        if (newline) {
+          *newline = '\0';
+        }
+        deviceId = std::string(buffer);
+      } else {
+        _WARN("Unable to determine machine %s", ::strerror(errno));
+        deviceId = "unknown";
+      }
+    }
     if (deviceId == "reMarkable 1.0" || deviceId == "reMarkable Prototype 1") {
       deviceType = DeviceType::RM1;
     } else if (deviceId == "reMarkable 2.0") {

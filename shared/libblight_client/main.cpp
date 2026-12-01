@@ -176,8 +176,8 @@ namespace {
     return res;
   }
 
-  static void safe_stderr_write(const char* message) {
-    syscall(SYS_write, 2, message, std::strlen(message));
+  inline static void safe_stderr_write(const char* message) {
+    ::syscall(SYS_write, 2, message, std::strlen(message));
   }
 
   void __attribute__((constructor)) static init(void) {
@@ -482,13 +482,20 @@ fcntl64(int fd, int cmd, ...) {
 
 __attribute__((visibility("default"))) ssize_t
 read(int fd, void* buf, size_t count) {
-  if (!Client::INITIALIZED) {
-    Libc::init();
-  }
+  _DEBUG("read %d %p %d", fd, buf, count);
   if (Client::INITIALIZED && Client::isInputEnabled() && Input::isInputFd(fd)) {
     return Input::read(fd, buf, count);
   }
   return Libc::read(fd, buf, count);
+}
+
+__attribute__((visibility("default"))) ssize_t
+__read_chk(int fd, void* buf, size_t count, size_t buflen) {
+  _DEBUG("__read_chk %d %p %d %zu", fd, buf, count, buflen);
+  if (Client::INITIALIZED && Client::isInputEnabled() && Input::isInputFd(fd)) {
+    return Input::read(fd, buf, count);
+  }
+  return Libc::__read_chk(fd, buf, count, buflen);
 }
 
 __attribute__((visibility("default"))) int
@@ -687,7 +694,7 @@ select(
   if (!Client::INITIALIZED) {
     Libc::init();
   }
-  int backup;
+  int backup = 0;
   if (Client::INITIALIZED && Client::isInputEnabled()) {
     backup = Input::translateSelectFds(nfds, readfds, writefds, exceptfds);
   }
@@ -710,7 +717,7 @@ pselect(
   if (!Client::INITIALIZED) {
     Libc::init();
   }
-  int backup;
+  int backup = 0;
   if (Client::INITIALIZED && Client::isInputEnabled()) {
     backup = Input::translateSelectFds(nfds, readfds, writefds, exceptfds);
   }

@@ -99,7 +99,8 @@ namespace FB {
     return true;
   }
   bool is_fb(int fd) {
-    return Client::isFbEnabled() && buffer->fd > 0 && buffer->fd == fd;
+    return Client::isFbEnabled() && buffer != nullptr && buffer->fd > 0 &&
+           buffer->fd == fd;
   }
   void ensure_surface() {
     if (!buffer->surface) {

@@ -53,6 +53,9 @@ static constexpr float PI = 3.14159265358979323846f;
 #define LONG(x) ((x) / BITS_PER_LONG)
 #define test_bit(bit, array) ((array[LONG(bit)] >> OFF(bit)) & 1)
 
+extern "C" void
+__chk_fail(void) __attribute__((noreturn));
+
 namespace Input {
   std::map<int, DeviceMap> deviceDescriptors{};
   std::map<unsigned short, DeviceInfo*> devices{};
@@ -375,7 +378,7 @@ namespace Input {
       return false;
     }
     dirent* entry;
-    while ((entry = readdir(dir)) != nullptr) {
+    while ((entry = Libc::readdir(dir)) != nullptr) {
       std::string name(entry->d_name);
       if (name.rfind("event", 0) != 0) {
         continue;
@@ -1225,12 +1228,15 @@ namespace Input {
     return Libc::ioctl(fd, request, ptr);
   }
 
-  ssize_t read(int fd, void* buf, size_t size) {
+  ssize_t read(int fd, void* buf, size_t size, size_t buflen) {
     _DEBUG("read %d %d", fd, size);
     if (size < sizeof(input_event)) {
       _WARN("Trying to read too small of an amount from an input fd: %d", size)
       errno = EINVAL;
       return -1;
+    }
+    if (size > buflen) {
+      __chk_fail();
     }
     int device;
     int flags;

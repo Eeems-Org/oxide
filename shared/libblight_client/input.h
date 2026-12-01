@@ -70,7 +70,7 @@ namespace Input {
   int open(const std::string& path, int flags);
   int close(int fd);
   int ioctlv(int fd, unsigned long request, char* ptr);
-  ssize_t read(int fd, void* buf, size_t size);
+  ssize_t read(int fd, void* buf, size_t size, size_t buflen = SIZE_MAX);
   int fcntl(int fd, int cmd, void* ptr);
   struct pollfd* translatePollfds(struct pollfd* fds, nfds_t nfds);
   void restorePollfds(struct pollfd* fds, nfds_t nfds, struct pollfd* backup);

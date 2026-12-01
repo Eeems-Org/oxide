@@ -29,6 +29,7 @@ namespace Libc {
   register_function(setenv, (const char*, const char*, int), bool);
   register_function(unsetenv, (const char*), bool);
   register_function(read, (int, void*, size_t), int);
+  register_function(__read_chk, (int, void*, size_t, size_t), ssize_t);
   register_function(poll, (struct pollfd*, nfds_t, int), int);
   register_function(
     ppoll,
@@ -68,10 +69,8 @@ namespace Libc {
     int
   );
   register_function(getdents64, (int, void*, size_t), ssize_t);
-  register_function(opendir, (const char*), DIR*);
   register_function(readdir, (DIR*), struct dirent*);
   register_function(readdir64, (DIR*), struct dirent64*);
-  register_function(closedir, (DIR*), int);
 
 #undef register_function
 
@@ -116,6 +115,7 @@ namespace Libc {
     hook_ensure(setenv, setenv);
     hook_ensure(unsetenv, unsetenv);
     hook_ensure(read, read);
+    hook_ensure(__read_chk, __read_chk);
     hook_ensure(poll, poll);
     hook_ensure(ppoll, ppoll);
 #ifdef __aarch64__
@@ -134,10 +134,8 @@ namespace Libc {
     hook_ensure(fopen64, fopen64);
     hook(getdents, getdents);
     hook_ensure(getdents64, getdents64);
-    hook_ensure(opendir, opendir);
     hook_ensure(readdir, readdir);
     hook_ensure(readdir64, readdir64);
-    hook_ensure(closedir, closedir);
 
 #undef hook
 #undef hook_ensure
