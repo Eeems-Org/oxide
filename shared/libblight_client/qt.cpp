@@ -100,7 +100,6 @@ namespace Qt {
            << ", " << rect->right << ", " << rect->bottom << ")";
     return stream.str();
   }
-
   std::string repr_qregion(const void* region) {
     std::ostringstream stream;
     stream << "QRegion<";
@@ -140,6 +139,41 @@ namespace Qt {
     }
     stream << "])";
     return stream.str();
+  }
+  const std::vector<QRectLayout>
+  qregion_intersects(const void* region, const QRectLayout* rect) {
+    std::vector<QRectLayout> intersected;
+    auto begin_fn = qregion_begin();
+    auto end_fn = qregion_end();
+    if (begin_fn == nullptr || end_fn == nullptr) {
+      _DEBUG("qregion_intersects: qregion_begin/end is NULL");
+      intersected.push_back(*rect);
+      return intersected;
+    }
+    if (region == nullptr) {
+      intersected.push_back(*rect);
+      return intersected;
+    }
+    auto it = begin_fn(region);
+    auto end = end_fn(region);
+    if (it == nullptr || end == nullptr) {
+      intersected.push_back(*rect);
+      return intersected;
+    }
+    for (; it != end; ++it) {
+      if (!rect_overlaps(rect, it)) {
+        continue;
+      }
+      intersected.push_back(
+        QRectLayout{
+          std::max(rect->left, it->left),
+          std::max(rect->top, it->top),
+          std::min(rect->right, it->right),
+          std::min(rect->bottom, it->bottom)
+        }
+      );
+    }
+    return intersected;
   }
 }
 
@@ -1217,39 +1251,41 @@ hook_swapBuffers_xochitl_3_29(
   _DEBUG("swapBuffers_QRegion: region: %s", Qt::repr_qregion(region).c_str());
   auto regions = static_cast<void* const*>(contentMap_screenModeMap);
   auto update_mode = static_cast<Blight::UpdateMode>(flags);
+  auto* mask_region = regions[Blight::WaveformMode::Full + 1];
   for (; dit != dend; ++dit) {
-    update_buffers(*dit);
-    for (int modeId = Blight::WaveformMode::Full;
-         modeId >= Blight::WaveformMode::UltraFast;
-         modeId--) {
-      auto* region = regions[modeId];
-      if (region == nullptr) {
-        continue;
-      }
-      auto mode_it = begin_fn(&region);
-      auto mode_end = end_fn(&region);
-      if (mode_it == nullptr || mode_end == nullptr) {
-        continue;
-      }
-      for (; mode_it != mode_end; ++mode_it) {
-        if (!Qt::rect_overlaps(dit, mode_it)) {
+    for (const auto& rect : Qt::qregion_intersects(&mask_region, dit)) {
+      update_buffers(rect);
+      for (int modeId = Blight::WaveformMode::Full;
+           modeId >= Blight::WaveformMode::UltraFast;
+           modeId--) {
+        auto* region = regions[modeId];
+        if (region == nullptr) {
           continue;
         }
-        Qt::QRectLayout rect{
-          std::max(dit->left, mode_it->left),
-          std::max(dit->top, mode_it->top),
-          std::min(dit->right, mode_it->right),
-          std::min(dit->bottom, mode_it->bottom)
-        };
-        repaint(
-          &rect,
-          (Blight::WaveformMode)modeId,
-          Blight::ContentType::Color,
-          update_mode
-        );
+        auto mode_it = begin_fn(&region);
+        auto mode_end = end_fn(&region);
+        if (mode_it == nullptr || mode_end == nullptr) {
+          continue;
+        }
+        for (; mode_it != mode_end; ++mode_it) {
+          if (!Qt::rect_overlaps(&rect, mode_it)) {
+            continue;
+          }
+          Qt::QRectLayout repaint_rect{
+            std::max(rect.left, mode_it->left),
+            std::max(rect.top, mode_it->top),
+            std::min(rect.right, mode_it->right),
+            std::min(rect.bottom, mode_it->bottom)
+          };
+          repaint(
+            &repaint_rect,
+            (Blight::WaveformMode)modeId,
+            Blight::ContentType::Color,
+            update_mode
+          );
+        }
       }
     }
-    // TODO handle LastScreenMode
     if (
       Client::isGhostControlEnabled() &&
       (flags & Blight::UpdateMode::PenUpdate) != 0
