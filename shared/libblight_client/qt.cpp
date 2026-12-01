@@ -174,11 +174,12 @@ namespace Qt {
   }
 }
 
-bool
+inline bool
 safe_read(void* addr, void* buffer, size_t size) {
   struct iovec local = {.iov_base = buffer, .iov_len = size};
   struct iovec remote = {.iov_base = addr, .iov_len = size};
-  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == size;
+  ssize_t res = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+  return res >= 0 && res == static_cast<ssize_t>(size);
 }
 
 // Runtime pointers to real QImage methods (resolved once via dlsym).
@@ -354,6 +355,11 @@ compareOSVersion(
     return -1;
   }
   return 0;
+}
+
+inline int
+vtable_offset(int slot) {
+  return slot * sizeof(void*);
 }
 
 /*!
@@ -555,8 +561,11 @@ ghostControlOffset() {
   return (offset = vtable_offset(slot));
 }
 
+#define UNUSED(x) (void)x;
+
 void
 hook_ghostControl(void* this_ptr, int mode) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::ghostControl(%d)", mode);
   send_ghost_control((Blight::GhostControlMode)mode);
 }
@@ -595,18 +604,6 @@ cast_function(const char* name) {
     std::_Exit(EXIT_FAILURE);
   }
   return func;
-}
-
-int
-vtable_offset(int slot) {
-#if defined(__arm__)
-  return slot * 4;
-#elif defined(__aarch64__)
-  return slot * 8;
-#else
-  _CRIT("Unsupported architecture");
-  std::exit(EXIT_FAILURE);
-#endif
 }
 
 void**
@@ -979,7 +976,7 @@ repaint(
 
 /*!
  * \brief Dump the framebuffer, frameBuffer, and previousBuffer to
- * /tmp/*.raw
+ * /tmp as fb.raw, fraemBuffer.raw, and previousBuffer.raw
  */
 void
 dump_buffers() {
@@ -1095,6 +1092,7 @@ hook_swapBuffers_xochitl_legacy(
   const void* contentMap_screenModeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
@@ -1174,6 +1172,7 @@ hook_swapBuffers_xochitl_3_28(
   const void* contentMap_screenModeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
@@ -1232,6 +1231,7 @@ hook_swapBuffers_xochitl_3_29(
   const void* contentMap_screenModeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
@@ -1308,6 +1308,7 @@ hook_swapBuffers_qsgepaper(
   const void* modeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers_impl(QRegion, ...)");
   auto begin_fn = Qt::qregion_begin();
   auto end_fn = Qt::qregion_end();
@@ -1360,6 +1361,7 @@ hook_swapBuffers_qsgepaper_legacy(
   const void* modeMap,
   int flags
 ) {
+  UNUSED(contentMap);
   hook_swapBuffers_qsgepaper(this_ptr, region, modeMap, flags);
 }
 
