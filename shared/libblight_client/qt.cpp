@@ -1085,8 +1085,7 @@ hook_swapBuffers_xochitl_legacy(
     for (int modeId = Blight::WaveformMode::Full;
          modeId >= Blight::WaveformMode::UltraFast;
          modeId--) {
-      int slot = slot_remap[modeId];
-      auto region = regions[slot];
+      auto region = regions[slot_remap[modeId]];
       if (region == nullptr || !Qt::region_rect_overlaps(dit, &region)) {
         continue;
       }
@@ -1211,28 +1210,44 @@ hook_swapBuffers_xochitl_3_29(
   }
   auto dit = begin_fn(region);
   auto dend = end_fn(region);
-  if (!dit || !dend) {
+  if (dit == nullptr || dend == nullptr) {
     return;
   }
   _DEBUG("swapBuffers_QRegion: region: %s", Qt::repr_qregion(region).c_str());
   auto regions = static_cast<void* const*>(contentMap_screenModeMap);
-  auto updateMode = static_cast<Blight::UpdateMode>(flags);
-  for (; dit != dend; dit++) {
+  auto update_mode = static_cast<Blight::UpdateMode>(flags);
+  for (; dit != dend; ++dit) {
     update_buffers(*dit);
     for (int modeId = Blight::WaveformMode::Full;
          modeId >= Blight::WaveformMode::UltraFast;
          modeId--) {
       auto* region = regions[modeId];
-      if (region == nullptr || !Qt::region_rect_overlaps(dit, &region)) {
+      if (region == nullptr) {
         continue;
       }
-      repaint(
-        dit,
-        (Blight::WaveformMode)modeId,
-        Blight::ContentType::Color,
-        updateMode
-      );
-      break;
+      auto mode_it = begin_fn(&region);
+      auto mode_end = end_fn(&region);
+      if (mode_it == nullptr || mode_end == nullptr) {
+        continue;
+      }
+      for (; mode_it != mode_end; ++mode_it) {
+        if (!(dit->left <= mode_it->right && dit->right >= mode_it->left &&
+              dit->top <= mode_it->bottom && dit->bottom >= mode_it->top)) {
+          continue;
+        }
+        Qt::QRectLayout rect{
+          std::max(dit->left, mode_it->left),
+          std::max(dit->top, mode_it->top),
+          std::min(dit->right, mode_it->right),
+          std::min(dit->bottom, mode_it->bottom)
+        };
+        repaint(
+          &rect,
+          (Blight::WaveformMode)modeId,
+          Blight::ContentType::Color,
+          update_mode
+        );
+      }
     }
     // TODO handle LastScreenMode
     if (
