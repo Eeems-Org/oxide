@@ -366,30 +366,31 @@ frameBufferOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_FRAMEBUFFER_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x58;
+      slot = 22;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x58 : 0x50;
+      slot = Client::IS_XOCHITL ? 22 : 20;
     } else {
-      offset = Client::IS_XOCHITL ? 0x50 : 0x60;
+      slot = Client::IS_XOCHITL ? 20 : 24;
     }
 #elif defined(__aarch64__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0xb8 : 0x98;
+      slot = Client::IS_XOCHITL ? 23 : 19;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0xb8 : 0x88;
+      slot = Client::IS_XOCHITL ? 23 : 17;
     } else {
-      offset = 0xa8;
+      slot = 21;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -402,30 +403,31 @@ previousBufferOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_PREVIOUSBUFFER_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x68;
+      slot = 26;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x68 : 0x60;
+      slot = Client::IS_XOCHITL ? 26 : 24;
     } else {
-      offset = Client::IS_XOCHITL ? 0x60 : 0x70;
+      slot = Client::IS_XOCHITL ? 24 : 28;
     }
 #elif defined(__aarch64__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x98 : 0xb8;
+      slot = Client::IS_XOCHITL ? 19 : 23;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x98 : 0xa8;
+      slot = Client::IS_XOCHITL ? 19 : 21;
     } else {
-      offset = Client::IS_XOCHITL ? 0x88 : 0xc8;
+      slot = Client::IS_XOCHITL ? 17 : 25;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -438,30 +440,31 @@ renderTargetOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_RENDERTARGET_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0x64;
+      slot = 25;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x64 : 0x5c;
+      slot = Client::IS_XOCHITL ? 25 : 23;
     } else {
-      offset = Client::IS_XOCHITL ? 0x5c : 0x6c;
+      slot = Client::IS_XOCHITL ? 23 : 27;
     }
 #elif defined(__aarch64__)
     if (compareOSVersion(3, 29, 0, 0) >= 0) {
-      offset = 0xb0;
+      slot = 22;
     } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0xb0 : 0xa0;
+      slot = Client::IS_XOCHITL ? 22 : 20;
     } else {
-      offset = Client::IS_XOCHITL ? 0xa0 : 0xc0;
+      slot = Client::IS_XOCHITL ? 20 : 24;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -474,19 +477,13 @@ swapBuffersOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_SWAPBUFFERS_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x5c; // vtable entry 23
-#elif defined(__aarch64__)
-    offset = 0xb8; // vtable entry 23
-#else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
-#endif
+    slot = 23;
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -499,19 +496,17 @@ syncAfterUpdateOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_SYNCAFTERUPDATE_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x60; // vtable entry 24
-#elif defined(__aarch64__)
-    offset = 0xc0; // vtable entry 24
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 24;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -524,19 +519,17 @@ qtMetacallOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_METACALLL_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x08; // vtable entry 2
-#elif defined(__aarch64__)
-    offset = 0x10; // vtable entry 2
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 2;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -549,19 +542,17 @@ ghostControlOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_GHOSTCONTROL_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x58; // vtable entry 22
-#elif defined(__aarch64__)
-    offset = 0xb0; // vtable entry 22
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 22;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 void
@@ -604,6 +595,18 @@ cast_function(const char* name) {
     std::_Exit(EXIT_FAILURE);
   }
   return func;
+}
+
+int
+vtable_offset(int slot) {
+#if defined(__arm__)
+  return slot * 4;
+#elif defined(__aarch64__)
+  return slot * 8;
+#else
+  _CRIT("Unsupported architecture");
+  std::exit(EXIT_FAILURE);
+#endif
 }
 
 void**
