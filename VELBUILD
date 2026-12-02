@@ -32,6 +32,7 @@ arch="armv7 aarch64"
 depends="
 oxide-display=$pkgver-r$pkgrel
 liboxide=$pkgver-r$pkgrel
+standalone-rm-sync
 "
 provides="launcher"
 options='strip'
@@ -181,6 +182,7 @@ oxide_display() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         # Display server
         install -o root -g root -Dm644 -t "$subpkgdir"/home/root/.vellum/share/oxide/dbus-1/system.d \
@@ -260,6 +262,7 @@ oxide_display_dev() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/lib/pkgconfig \
             home/root/.vellum/lib/pkgconfig/blight.pc
@@ -287,6 +290,7 @@ oxide_extra() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         # Screenshot viewer
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
@@ -341,6 +345,7 @@ oxide_utils() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
             home/root/.vellum/bin/desktop-file-validate
@@ -388,6 +393,7 @@ inject_evdev() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
             home/root/.vellum/bin/inject_evdev
@@ -400,6 +406,7 @@ fbinfo() {
     depends=""
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
             home/root/.vellum/bin/fbinfo
@@ -412,6 +419,7 @@ liboxide() {
     depends=""
 
     package() {
+        set -e
         cd "$srcdir"/release
         mkdir -p "$subpkgdir"/home/root/.vellum/lib
         cp -a home/root/.vellum/lib/liboxide.so* \
@@ -436,6 +444,7 @@ liboxide_dev() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/lib/pkgconfig \
             home/root/.vellum/lib/pkgconfig/oxide.pc
@@ -457,6 +466,7 @@ oxide_tests() {
     "
 
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.local/share/tests \
             home/root/.local/share/tests/libblight
@@ -479,6 +489,7 @@ oxide_xovi() {
     xovi
     "
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm644 -t "$subpkgdir"/home/root/.local/share/applications \
             home/root/.local/share/applications/xovi.oxide
@@ -490,8 +501,10 @@ lockscreen_hook() {
     category="framework"
     depends='
     remarkable-os>=3.27.1.0
+    remarkable-os<3.29.1
     '
     package() {
+        set -e
         cd "$srcdir"/release
         mkdir -p "$subpkgdir"/home/root/.vellum/usr/lib
         cp -a usr/lib/liblockscreen_hook.so* \
@@ -554,6 +567,7 @@ launcherctl() {
     !tripletap
     "
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
             home/root/.vellum/bin/launcherctl
@@ -615,6 +629,7 @@ launcherctl_oxide() {
     launcherctl
     "
     package() {
+        set -e
         cd "$srcdir"/release
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/share/launcherctl \
             home/root/.vellum/share/launcherctl/oxide
@@ -635,6 +650,7 @@ libghostty_vt() {
     depends="
     "
     package() {
+        set -e
         cd "$srcdir"/release
         mkdir -p "$subpkgdir"/home/root/.vellum/lib
         cp -a home/root/.vellum/lib/libghostty-vt.so* \
@@ -652,6 +668,7 @@ libghostty_vt_dev() {
     libghostty-vt
     "
     package() {
+        set -e
         cd "$srcdir"/release
         mkdir -p "$subpkgdir"/home/root/.vellum/include
         cp -ar home/root/.vellum/include/ghostty \
