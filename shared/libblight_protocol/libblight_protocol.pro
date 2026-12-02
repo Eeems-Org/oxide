@@ -12,6 +12,7 @@ SOURCES += \
     _debug.cpp \
     libblight_protocol.cpp \
     ringbuffer.cpp \
+    ringsocket.cpp \
     socket.cpp \
     vendor/fbg/src/fbgraphics.c \
     vendor/fbg/src/lodepng/lodepng.c \
@@ -22,6 +23,7 @@ HEADERS += \
     libblight_protocol.h \
     libblight_protocol_global.h \
     ringbuffer.h \
+    ringsocket.h \
     socket.h \
     vendor/fbg/src/fbgraphics.h \
     vendor/fbg/src/lodepng/lodepng.h \

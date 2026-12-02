@@ -12,6 +12,9 @@
 
 #include "autotest.h"
 #include "test.h"
+#include "test_ringocket.h"
+
+DECLARE_TEST(test_RingSocket)
 
 extern "C" BlightProtocol::blight_input_buffer_t*
 create_test_input_buffer() {

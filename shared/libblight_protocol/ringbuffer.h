@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "libblight_protocol_global.h"
+#ifdef __cplusplus
 
 namespace BlightProtocol {
   class RingBufferBase {
@@ -46,6 +47,9 @@ namespace BlightProtocol {
       , head_interrupted{false}
       , tail_interrupted{false}
       , allow_overflow{allow_overflow} {}
+
+    RingBufferBase(const RingBufferBase&) = delete;
+    RingBufferBase& operator=(const RingBufferBase&) = delete;
 
     static bool
     futex_wait(AtomicWord& word, uint32_t expected, int timeout = 0) noexcept;
@@ -87,6 +91,9 @@ namespace BlightProtocol {
     RingBuffer(bool allow_overflow = false) noexcept
       : RingBufferBase{allow_overflow}
       , values{} {}
+
+    RingBuffer(const RingBuffer&) = delete;
+    RingBuffer& operator=(const RingBuffer&) = delete;
 
     void insert(const T& event) {
       uint32_t h = reserveHead(Size);
@@ -155,3 +162,4 @@ namespace BlightProtocol {
   extern template class LIBBLIGHT_PROTOCOL_EXPORT
     RingBuffer<input_event, EVDEV_RING_BUFFER_SIZE>;
 }
+#endif
