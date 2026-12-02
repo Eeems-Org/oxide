@@ -99,7 +99,8 @@ namespace FB {
     return true;
   }
   bool is_fb(int fd) {
-    return Client::isFbEnabled() && buffer->fd > 0 && buffer->fd == fd;
+    return Client::isFbEnabled() && buffer != nullptr && buffer->fd > 0 &&
+           buffer->fd == fd;
   }
   void ensure_surface() {
     if (!buffer->surface) {
@@ -328,12 +329,19 @@ namespace FB {
       screenInfo->reserved[3]
     );
   }
+  int waveform_from_yoffset(fb_var_screeninfo* screenInfo) {
+    return FB::mxcfb_to_blight_waveform(
+      static_cast<int>(screenInfo->yoffset) / 176
+    );
+  }
   void print_offset(fb_var_screeninfo* screenInfo) {
     _DEBUG(
       "\n"
-      "offset: %d, %d\n",
-      screenInfo->xoffset,
-      screenInfo->yoffset
+      "res_virtual: %dx%d\n"
+      "waveform: %d\n",
+      screenInfo->xres_virtual,
+      screenInfo->yres_virtual,
+      waveform_from_yoffset(screenInfo)
     );
   }
   bool _ioctl(unsigned long request, char* ptr) {
@@ -411,11 +419,22 @@ namespace FB {
         return 0;
       }
       case FBIOBLANK: {
-        _DEBUG(
-          "%s",
-          "ioctl /dev/fb0 FBIOBLANK %d",
-          static_cast<int>(reinterpret_cast<intptr_t>(ptr))
-        );
+        _DEBUG("ioctl /dev/fb0 FBIOBLANK %s", [](int v) {
+          switch (v) {
+            case FB_BLANK_UNBLANK:
+              return "FB_BLANK_UNBLANK";
+            case FB_BLANK_NORMAL:
+              return "FB_BLANK_NORMAL";
+            case FB_BLANK_VSYNC_SUSPEND:
+              return "FB_BLANK_VSYNC_SUSPEND";
+            case FB_BLANK_HSYNC_SUSPEND:
+              return "FB_BLANK_HSYNC_SUSPEND";
+            case FB_BLANK_POWERDOWN:
+              return "FB_BLANK_POWERDOWN";
+            default:
+              return "UNKNOWN";
+          }
+        }(static_cast<int>(reinterpret_cast<intptr_t>(ptr))));
         return 0;
       }
       default:

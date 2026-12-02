@@ -34,6 +34,7 @@ namespace Libc {
   extern bool (*setenv)(const char*, const char*, int);
   extern bool (*unsetenv)(const char*);
   extern int (*read)(int, void*, size_t);
+  extern ssize_t (*__read_chk)(int, void*, size_t, size_t);
   extern int (*poll)(struct pollfd*, nfds_t, int);
   extern int (*ppoll)(
     struct pollfd*,
@@ -63,10 +64,8 @@ namespace Libc {
   extern FILE* (*fopen64)(const char* path, const char* mode);
   extern int (*getdents)(unsigned int, struct dirent*, unsigned int);
   extern ssize_t (*getdents64)(int, void*, size_t);
-  extern DIR* (*opendir)(const char*);
   extern struct dirent* (*readdir)(DIR*);
   extern struct dirent64* (*readdir64)(DIR*);
-  extern int (*closedir)(DIR*);
 
   bool init();
 }

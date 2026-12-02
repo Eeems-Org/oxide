@@ -368,7 +368,3 @@ When running an application from the command line, you can force it to use the d
 - ``OXIDE_PRELOAD_GHOST_CONTROL`` Enable xochitl and libqsgepaper ghost control handling. This will slow down applications.
 - ``OXIDE_PRELOAD_FORCE_32BIT_FSCREENINFO`` Enable returning 32bit responses to fscreeninfo, this is only required by libremarkable applications.
 - ``OXIDE_PRELOAD_FORCE_WAVEFORM`` Force the waveform used to be a specific waveform. See ``Blight::WaveformMode`` for possible values. Must be the initcap names.
-- ``OXIDE_EPFRAMEBUFFER_SWAPBUFFERS_OFFSET`` For developers only when using with xochitl on new OS versions.
-- ``OXIDE_EPFRAMEBUFFER_SYNCAFTERUPDATE_OFFSET`` For developers only when using with xochitl on new OS versions.
-- ``OXIDE_EPFRAMEBUFFER_METACALLL_OFFSET`` For developers only when using with xochitl on new OS versions.
-- ``OXIDE_EPFRAMEBUFFER_GHOSTCONTROL_OFFSET`` For developers only when using with xochitl on new OS versions.

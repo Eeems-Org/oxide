@@ -11,19 +11,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <filesystem>
-#include <fstream>
-#include <libblight.h>
-#include <libblight/debug.h>
-#include <libblight/system.h>
-
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -92,14 +79,15 @@ namespace Qt {
       return false;
     }
     for (; rit != rend; rit++) {
-      if (
-        rect->left < rit->right && rect->right > rit->left &&
-        rect->top < rit->bottom && rect->bottom > rit->top
-      ) {
+      if (rect_overlaps(rect, rit)) {
         return true;
       }
     }
     return false;
+  }
+  bool rect_overlaps(const QRectLayout* rect1, const QRectLayout* rect2) {
+    return rect1->left <= rect2->right && rect1->right >= rect2->left &&
+           rect1->top <= rect2->bottom && rect1->bottom >= rect2->top;
   }
   std::string repr_qrect(const Qt::QRectLayout* rect) {
     std::ostringstream stream;
@@ -112,7 +100,6 @@ namespace Qt {
            << ", " << rect->right << ", " << rect->bottom << ")";
     return stream.str();
   }
-
   std::string repr_qregion(const void* region) {
     std::ostringstream stream;
     stream << "QRegion<";
@@ -153,13 +140,47 @@ namespace Qt {
     stream << "])";
     return stream.str();
   }
+  const std::vector<QRectLayout>
+  qregion_intersects(const void* region, const QRectLayout* rect) {
+    std::vector<QRectLayout> intersected;
+    auto begin_fn = qregion_begin();
+    auto end_fn = qregion_end();
+    if (begin_fn == nullptr || end_fn == nullptr) {
+      _DEBUG("qregion_intersects: qregion_begin/end is NULL");
+      return intersected;
+    }
+    if (region == nullptr) {
+      return intersected;
+    }
+    auto it = begin_fn(&region);
+    auto end = end_fn(&region);
+    if (it == nullptr || end == nullptr) {
+      intersected.push_back(*rect);
+      return intersected;
+    }
+    for (; it != end; ++it) {
+      if (!rect_overlaps(rect, it)) {
+        continue;
+      }
+      intersected.push_back(
+        QRectLayout{
+          std::max(rect->left, it->left),
+          std::max(rect->top, it->top),
+          std::min(rect->right, it->right),
+          std::min(rect->bottom, it->bottom)
+        }
+      );
+    }
+    return intersected;
+  }
 }
 
-bool
+inline bool
 safe_read(void* addr, void* buffer, size_t size) {
   struct iovec local = {.iov_base = buffer, .iov_len = size};
   struct iovec remote = {.iov_base = addr, .iov_len = size};
-  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == size;
+  ssize_t res = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+  return res >= 0 && res == static_cast<ssize_t>(size);
 }
 
 // Runtime pointers to real QImage methods (resolved once via dlsym).
@@ -337,6 +358,11 @@ compareOSVersion(
   return 0;
 }
 
+inline int
+vtable_offset(int slot) {
+  return slot * sizeof(void*);
+}
+
 /*!
  * \brief Get the frameBuffer offset (used for EPFramebuffer detection)
  */
@@ -347,26 +373,31 @@ frameBufferOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_FRAMEBUFFER_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x58 : 0x50;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = 22;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 22 : 20;
     } else {
-      offset = Client::IS_XOCHITL ? 0x50 : 0x60;
+      slot = Client::IS_XOCHITL ? 20 : 24;
     }
 #elif defined(__aarch64__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0xb8 : 0x88;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 23 : 19;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 23 : 17;
     } else {
-      offset = 0xa8;
+      slot = 21;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -379,26 +410,31 @@ previousBufferOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_PREVIOUSBUFFER_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x68 : 0x60;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = 26;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 26 : 24;
     } else {
-      offset = Client::IS_XOCHITL ? 0x60 : 0x70;
+      slot = Client::IS_XOCHITL ? 24 : 28;
     }
 #elif defined(__aarch64__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x98 : 0xa8;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 19 : 23;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 19 : 21;
     } else {
-      offset = Client::IS_XOCHITL ? 0x88 : 0xc8;
+      slot = Client::IS_XOCHITL ? 17 : 25;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -411,26 +447,31 @@ renderTargetOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_RENDERTARGET_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
 #if defined(__arm__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0x64 : 0x5c;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = 25;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 25 : 23;
     } else {
-      offset = Client::IS_XOCHITL ? 0x5c : 0x6c;
+      slot = Client::IS_XOCHITL ? 23 : 27;
     }
 #elif defined(__aarch64__)
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      offset = Client::IS_XOCHITL ? 0xb0 : 0xa0;
+    if (compareOSVersion(3, 29, 0, 0) >= 0) {
+      slot = 22;
+    } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      slot = Client::IS_XOCHITL ? 22 : 20;
     } else {
-      offset = Client::IS_XOCHITL ? 0xa0 : 0xc0;
+      slot = Client::IS_XOCHITL ? 20 : 24;
     }
 #else
-    offset = 0x00;
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -443,19 +484,13 @@ swapBuffersOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_SWAPBUFFERS_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x5c; // vtable entry 23
-#elif defined(__aarch64__)
-    offset = 0xb8; // vtable entry 23
-#else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
-#endif
+    slot = 23;
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -468,19 +503,17 @@ syncAfterUpdateOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_SYNCAFTERUPDATE_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x60; // vtable entry 24
-#elif defined(__aarch64__)
-    offset = 0xc0; // vtable entry 24
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 24;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -493,19 +526,17 @@ qtMetacallOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_METACALLL_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x08; // vtable entry 2
-#elif defined(__aarch64__)
-    offset = 0x10; // vtable entry 2
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 2;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
 
 /*!
@@ -518,23 +549,24 @@ ghostControlOffset() {
     return offset;
   }
   const char* offsetenv = getenv("OXIDE_EPFRAMEBUFFER_GHOSTCONTROL_OFFSET");
+  int slot;
   if (offsetenv) {
-    offset = std::stoi(offsetenv, nullptr, 0);
+    slot = std::stoi(offsetenv, nullptr, 0);
   } else {
-#if defined(__arm__)
-    offset = 0x58; // vtable entry 22
-#elif defined(__aarch64__)
-    offset = 0xb0; // vtable entry
+#if defined(__arm__) || defined(__aarch64__)
+    slot = 22;
 #else
-    _CRIT("Unsupported architecture");
-    std::exit(EXIT_FAILURE);
+    slot = 0;
 #endif
   }
-  return offset;
+  return (offset = vtable_offset(slot));
 }
+
+#define UNUSED(x) (void)x;
 
 void
 hook_ghostControl(void* this_ptr, int mode) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::ghostControl(%d)", mode);
   send_ghost_control((Blight::GhostControlMode)mode);
 }
@@ -665,7 +697,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     static int scheduleGhostRemovalIndex = -2;
     void* metaObject = epframebufferMetaObject();
     if (scheduleGhostRemovalIndex == -2) {
-      static auto QMetaObject_indexOfMethod =
+      static auto* QMetaObject_indexOfMethod =
         cast_function<int (*)(void*, const char*)>(
           "_ZNK11QMetaObject13indexOfMethodEPKc"
         );
@@ -673,7 +705,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
         QMetaObject_indexOfMethod(metaObject, "scheduleGhostRemoval()");
     }
     if (scheduleGhostRemovalIndex == -1) {
-      auto QMetaObject_className =
+      static auto* QMetaObject_className =
         cast_function<const char* (*)(void*)>("_ZNK11QMetaObject9classNameEv");
       _CRIT(
         "Failed to get %s::scheduleGhostRemoval() index",
@@ -683,7 +715,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
     }
     static int clearGhostingIndex = -2;
     if (clearGhostingIndex == -2) {
-      static auto QMetaObject_indexOfMethod =
+      static auto* QMetaObject_indexOfMethod =
         cast_function<int (*)(void*, const char*)>(
           "_ZNK11QMetaObject13indexOfMethodEPKc"
         );
@@ -691,7 +723,7 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
         QMetaObject_indexOfMethod(metaObject, "clearGhosting()");
     }
     if (clearGhostingIndex == -1) {
-      auto QMetaObject_className =
+      static auto* QMetaObject_className =
         cast_function<const char* (*)(void*)>("_ZNK11QMetaObject9classNameEv");
       _CRIT(
         "Failed to get %s::clearGhosting() index",
@@ -699,17 +731,21 @@ hook_qt_metacall(void* this_ptr, int type, int index, void** argv) {
       );
       printMetaMethodsAndExit(metaObject);
     }
-    if (Client::isGhostControlEnabled()) {
-      if (index == scheduleGhostRemovalIndex) {
-        _DEBUG("EPFramebuffer::scheduleGhostRemoval()");
-        send_ghost_control(Blight::GhostControlMode::BlinkLater);
-        return -1;
-      }
-      if (index == clearGhostingIndex) {
-        _DEBUG("EPFramebuffer::clearGhosting()");
-        send_ghost_control(Blight::GhostControlMode::BlinkNow);
-        return -1;
-      }
+    static int metaCount = -2;
+    if (metaCount == -2) {
+      static auto* QMetaObject_methodCount =
+        cast_function<int (*)(void*)>("_ZNK11QMetaObject11methodCountEv");
+      metaCount = QMetaObject_methodCount(metaObject);
+    }
+    if (index == scheduleGhostRemovalIndex) {
+      _DEBUG("EPFramebuffer::scheduleGhostRemoval()");
+      send_ghost_control(Blight::GhostControlMode::BlinkLater);
+      return index - metaCount;
+    }
+    if (index == clearGhostingIndex) {
+      _DEBUG("EPFramebuffer::clearGhosting()");
+      send_ghost_control(Blight::GhostControlMode::BlinkNow);
+      return index - metaCount;
     }
   }
   return func(this_ptr, type, index, argv);
@@ -800,16 +836,17 @@ validate_swapbuffers(void* func) {
   // Check arm32 prologue for the swapBuffers(QRegion) variant:
   //   stmdb sp!,{r4-r11,lr}   (0xE92D4FF0)
   if ((data[0] & 0xFFFF0000) == 0xE92D0000 && (data[0] & 0x4000)) {
-    // Try the QRegion pattern: STMDB SP!,{...,LR} / SUB SP,#0x44
-    if (data[1] == 0xE24DD044) {
-      return true;
-    }
-    // Try the QRegion pattern: STMDB SP!,{...,LR} / SUB SP,#0x4c
-    if (compareOSVersion(3, 28, 0, 0) >= 0 && data[1] == 0xE24DD04C) {
+    if (compareOSVersion(3, 28, 0, 0) >= 0) {
+      // Try the QRegion pattern: STMDB SP!,{...,LR} / SUB SP,#0x4c
+      if (data[1] == 0xE24DD04C) {
+        return true;
+      }
+    } else if (data[1] == 0xE24DD044) {
+      // Try the QRegion pattern: STMDB SP!,{...,LR} / SUB SP,#0x44
       return true;
     }
     _WARN(
-      "swapBuffers: STMDB at pos 0 but second not sub sp,#0x44, "
+      "swapBuffers: STMDB at pos 0 but second not a known pattern, "
       "got 0x%08x",
       data[1]
     );
@@ -940,7 +977,7 @@ repaint(
 
 /*!
  * \brief Dump the framebuffer, frameBuffer, and previousBuffer to
- * /tmp/*.raw
+ * /tmp as fb.raw, fraemBuffer.raw, and previousBuffer.raw
  */
 void
 dump_buffers() {
@@ -974,6 +1011,23 @@ dump_buffers() {
 }
 
 void
+drawImage(const Qt::QRectFLayout& rectF, void* source, void* target) {
+  if (target == nullptr) {
+    return;
+  }
+#if defined(__aarch64__)
+  alignas(16) char painter[128] = {};
+#elif defined(__arm__)
+  alignas(8) char painter[128] = {};
+#else
+  char painter[128] = {};
+#endif
+  qPainterFuncs.constructor(painter, target);
+  qPainterFuncs.drawImage(painter, &rectF, source, &rectF, 0);
+  qPainterFuncs.destructor(painter);
+}
+
+void
 update_buffers(const Qt::QRectLayout& rect) {
   resolve_qimage_funcs();
   if (!qImageFuncs.ok) {
@@ -998,14 +1052,14 @@ update_buffers(const Qt::QRectLayout& rect) {
     return;
   }
 #if defined(__aarch64__)
-  alignas(16) char qimage[128] = {};
+  alignas(16) char frameBuffer[128] = {};
 #elif defined(__arm__)
-  alignas(8) char qimage[128] = {};
+  alignas(8) char frameBuffer[128] = {};
 #else
-  char qimage[128] = {};
+  char frameBuffer[128] = {};
 #endif
   qImageFuncs.constructor(
-    qimage,
+    frameBuffer,
     reinterpret_cast<char*>(FB::buffer->data),
     FB::buffer->width,
     FB::buffer->height,
@@ -1014,23 +1068,14 @@ update_buffers(const Qt::QRectLayout& rect) {
     nullptr,
     nullptr
   );
-#if defined(__aarch64__)
-  alignas(16) char painter[128] = {};
-#elif defined(__arm__)
-  alignas(8) char painter[128] = {};
-#else
-  char painter[128] = {};
-#endif
-  qPainterFuncs.constructor(painter, qimage);
   Qt::QRectFLayout rectF{
     static_cast<double>(rect.left),
     static_cast<double>(rect.top),
     static_cast<double>(rect.right - rect.left + 1),
     static_cast<double>(rect.bottom - rect.top + 1)
   };
-  qPainterFuncs.drawImage(painter, &rectF, renderTarget, &rectF, 0);
-  qPainterFuncs.destructor(painter);
-  qImageFuncs.destructor(qimage);
+  drawImage(rectF, renderTarget, frameBuffer);
+  qImageFuncs.destructor(frameBuffer);
 }
 
 /*!
@@ -1048,6 +1093,7 @@ hook_swapBuffers_xochitl_legacy(
   const void* contentMap_screenModeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
@@ -1073,8 +1119,7 @@ hook_swapBuffers_xochitl_legacy(
     for (int modeId = Blight::WaveformMode::Full;
          modeId >= Blight::WaveformMode::UltraFast;
          modeId--) {
-      int slot = slot_remap[modeId];
-      auto region = regions[slot];
+      auto region = regions[slot_remap[modeId]];
       if (region == nullptr || !Qt::region_rect_overlaps(dit, &region)) {
         continue;
       }
@@ -1122,12 +1167,13 @@ hook_swapBuffers_xochitl_legacy(
  * \param flags Update flags
  */
 void
-hook_swapBuffers_xochitl(
+hook_swapBuffers_xochitl_3_28(
   void* this_ptr,
   const void* region,
   const void* contentMap_screenModeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
   if (contentMap_screenModeMap == nullptr) {
     _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
@@ -1180,12 +1226,90 @@ hook_swapBuffers_xochitl(
 }
 
 void
+hook_swapBuffers_xochitl_3_29(
+  void* this_ptr,
+  const void* region,
+  const void* contentMap_screenModeMap,
+  int flags
+) {
+  UNUSED(this_ptr);
+  _DEBUG("EPFramebuffer::swapBuffers(QRegion, ...)");
+  if (contentMap_screenModeMap == nullptr) {
+    _DEBUG("swapBuffers: contentMap_screenModeMap is NULL");
+    return;
+  }
+  auto begin_fn = Qt::qregion_begin();
+  auto end_fn = Qt::qregion_end();
+  if (begin_fn == nullptr || end_fn == nullptr) {
+    _DEBUG("swapBuffers_QRegion: qregion_begin/end is NULL");
+    return;
+  }
+  auto dit = begin_fn(region);
+  auto dend = end_fn(region);
+  if (dit == nullptr || dend == nullptr) {
+    return;
+  }
+  _DEBUG("swapBuffers_QRegion: region: %s", Qt::repr_qregion(region).c_str());
+  auto regions = static_cast<void* const*>(contentMap_screenModeMap);
+  auto update_mode = static_cast<Blight::UpdateMode>(flags);
+  auto* mask_region = regions[Blight::WaveformMode::Full + 1];
+  for (; dit != dend; ++dit) {
+    for (const auto& rect : Qt::qregion_intersects(mask_region, dit)) {
+      update_buffers(rect);
+      for (int modeId = Blight::WaveformMode::Full;
+           modeId >= Blight::WaveformMode::UltraFast;
+           modeId--) {
+        auto* region = regions[modeId];
+        if (region == nullptr) {
+          continue;
+        }
+        auto mode_it = begin_fn(&region);
+        auto mode_end = end_fn(&region);
+        if (mode_it == nullptr || mode_end == nullptr) {
+          continue;
+        }
+        for (; mode_it != mode_end; ++mode_it) {
+          if (!Qt::rect_overlaps(&rect, mode_it)) {
+            continue;
+          }
+          Qt::QRectLayout repaint_rect{
+            std::max(rect.left, mode_it->left),
+            std::max(rect.top, mode_it->top),
+            std::min(rect.right, mode_it->right),
+            std::min(rect.bottom, mode_it->bottom)
+          };
+          repaint(
+            &repaint_rect,
+            (Blight::WaveformMode)modeId,
+            Blight::ContentType::Color,
+            update_mode
+          );
+        }
+      }
+    }
+    if (
+      Client::isGhostControlEnabled() &&
+      (flags & Blight::UpdateMode::PenUpdate) != 0
+    ) {
+      // TODO handle pen updates separately like xochitl does
+      send_ghost_control(
+        (flags & Blight::UpdateMode::AnimationUpdate)
+          ? Blight::GhostControlMode::BlinkLater
+          : Blight::GhostControlMode::BlinkNow
+      );
+    }
+  }
+  dump_buffers();
+}
+
+void
 hook_swapBuffers_qsgepaper(
   void* this_ptr,
   const void* region,
   const void* modeMap,
   int flags
 ) {
+  UNUSED(this_ptr);
   _DEBUG("EPFramebuffer::swapBuffers_impl(QRegion, ...)");
   auto begin_fn = Qt::qregion_begin();
   auto end_fn = Qt::qregion_end();
@@ -1238,6 +1362,7 @@ hook_swapBuffers_qsgepaper_legacy(
   const void* modeMap,
   int flags
 ) {
+  UNUSED(contentMap);
   hook_swapBuffers_qsgepaper(this_ptr, region, modeMap, flags);
 }
 
@@ -1513,63 +1638,69 @@ hook_check_candidate() {
       vtable,
       func_swapBuffers_qregion
     );
-    void* hookfunc;
-    if (compareOSVersion(3, 28, 0, 0) >= 0) {
-      hookfunc = Client::IS_XOCHITL
-                   ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl)
-                   : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
-    } else {
-      hookfunc =
-        Client::IS_XOCHITL
-          ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_legacy)
-          : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper_legacy);
-    }
-    install_hook(func_swapBuffers_qregion, hookfunc);
-    _DEBUG(
-      "Hooked swapBuffers(QRegion,...) at %p with offset=0x%x",
-      func_swapBuffers_qregion,
-      swapBuffersOffset()
-    );
-    void** func_syncAfterUpdate = vtable_ptr(vtable, syncAfterUpdateOffset());
-    if (func_syncAfterUpdate != nullptr && *func_syncAfterUpdate != nullptr) {
-      install_hook(
-        *func_syncAfterUpdate, reinterpret_cast<void*>(&hook_syncAfterUpdate)
-      );
+    if (Client::isQtHookEnabled()) {
+      void* hookfunc;
+      if (compareOSVersion(3, 29, 0, 0) >= 0) {
+        hookfunc = Client::IS_XOCHITL
+                     ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_29)
+                     : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
+      } else if (compareOSVersion(3, 28, 0, 0) >= 0) {
+        hookfunc = Client::IS_XOCHITL
+                     ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_3_28)
+                     : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper);
+      } else {
+        hookfunc =
+          Client::IS_XOCHITL
+            ? reinterpret_cast<void*>(&hook_swapBuffers_xochitl_legacy)
+            : reinterpret_cast<void*>(&hook_swapBuffers_qsgepaper_legacy);
+      }
+      install_hook(func_swapBuffers_qregion, hookfunc);
       _DEBUG(
-        "Hooked syncAfterUpdate at %p with offset=0x%x",
-        func_syncAfterUpdate,
-        syncAfterUpdateOffset()
+        "Hooked swapBuffers(QRegion,...) at %p with offset=0x%x",
+        func_swapBuffers_qregion,
+        swapBuffersOffset()
       );
-    } else {
-      _WARN("syncAfterUpdate vtable entry is null, cannot hook");
-    }
-    void** func_ghostControl = vtable_ptr(vtable, ghostControlOffset());
-    if (func_ghostControl != nullptr && *func_ghostControl != nullptr) {
-      install_hook_ptr(
-        func_ghostControl, reinterpret_cast<void*>(hook_ghostControl)
-      );
-      _DEBUG(
-        "Hooked ghostControl at %p with offset=0x%x",
-        func_ghostControl,
-        ghostControlOffset()
-      );
-    } else {
-      _WARN("ghostControl vtable entry is null, skipping hook");
-    }
-    void** func_metacall = vtable_ptr(vtable, qtMetacallOffset());
-    if (func_metacall != nullptr && *func_metacall != nullptr) {
-      originalQtMetacall = *func_metacall;
-      install_hook_ptr(
-        func_metacall, reinterpret_cast<void*>(hook_qt_metacall)
-      );
-      _DEBUG(
-        "Hooked qt_metacall at %p with offset=0x%x and original=%p",
-        func_metacall,
-        qtMetacallOffset(),
-        originalQtMetacall
-      );
-    } else {
-      _WARN("qt_metacall vtable entry is null, skipping hook");
+      void** func_syncAfterUpdate = vtable_ptr(vtable, syncAfterUpdateOffset());
+      if (func_syncAfterUpdate != nullptr && *func_syncAfterUpdate != nullptr) {
+        install_hook(
+          *func_syncAfterUpdate, reinterpret_cast<void*>(&hook_syncAfterUpdate)
+        );
+        _DEBUG(
+          "Hooked syncAfterUpdate at %p with offset=0x%x",
+          func_syncAfterUpdate,
+          syncAfterUpdateOffset()
+        );
+      } else {
+        _WARN("syncAfterUpdate vtable entry is null, cannot hook");
+      }
+      void** func_ghostControl = vtable_ptr(vtable, ghostControlOffset());
+      if (func_ghostControl != nullptr && *func_ghostControl != nullptr) {
+        install_hook_ptr(
+          func_ghostControl, reinterpret_cast<void*>(hook_ghostControl)
+        );
+        _DEBUG(
+          "Hooked ghostControl at %p with offset=0x%x",
+          func_ghostControl,
+          ghostControlOffset()
+        );
+      } else {
+        _WARN("ghostControl vtable entry is null, skipping hook");
+      }
+      void** func_metacall = vtable_ptr(vtable, qtMetacallOffset());
+      if (func_metacall != nullptr && *func_metacall != nullptr) {
+        originalQtMetacall = *func_metacall;
+        install_hook_ptr(
+          func_metacall, reinterpret_cast<void*>(hook_qt_metacall)
+        );
+        _DEBUG(
+          "Hooked qt_metacall at %p with offset=0x%x and original=%p",
+          func_metacall,
+          qtMetacallOffset(),
+          originalQtMetacall
+        );
+      } else {
+        _WARN("qt_metacall vtable entry is null, skipping hook");
+      }
     }
     void* empty = nullptr;
     epframebufferInstance.compare_exchange_strong(
@@ -1707,4 +1838,13 @@ __PREVIOUS_BUFFER() {
     return nullptr;
   }
   return static_cast<char*>(epframebuffer) + previousBufferOffset();
+}
+
+void*
+__RENDER_TARGET() {
+  void* epframebuffer = epframebufferInstance.load(std::memory_order_acquire);
+  if (epframebuffer == nullptr) {
+    return nullptr;
+  }
+  return static_cast<char*>(epframebuffer) + renderTargetOffset();
 }

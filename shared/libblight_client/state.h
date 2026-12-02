@@ -32,6 +32,7 @@ namespace Client {
   bool isRM2FBAllowed();
   bool isFakeRM2FB();
   bool forceQt();
+  bool isQtHookEnabled();
   bool isGhostControlEnabled();
   bool isUnified();
   const std::string deviceTypeName();
