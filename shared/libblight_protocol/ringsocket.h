@@ -21,6 +21,7 @@ namespace BlightProtocol {
   private:
     RingBuffer<Packet, 256> buffer;
     bool blocking;
+    Packet unread;
   };
 }
 #endif
