@@ -141,6 +141,7 @@ namespace BlightProtocol {
     }                                                                          \
     if (!blocking && buffer->full()) {                                         \
       if (total_written > 0) {                                                 \
+        errno = 0;                                                             \
         return static_cast<ssize_t>(total_written);                            \
       }                                                                        \
       errno = EWOULDBLOCK;                                                     \
@@ -185,7 +186,8 @@ namespace BlightProtocol {
       }
       total_written += chunk;
     }
-    return total_written > 0 ? static_cast<ssize_t>(total_written) : -1;
+    errno = 0;
+    return static_cast<ssize_t>(total_written);
   }
 
 #undef writeBuffer
@@ -195,21 +197,24 @@ namespace BlightProtocol {
     auto buffer =                                                              \
       reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
     if (buffer->empty() && total_read > 0) {                                   \
+      errno = 0;                                                               \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     auto maybe = blocking ? buffer->wait_for_values() : buffer->take();        \
     if (!maybe.has_value()) {                                                  \
       if (total_read == 0) {                                                   \
-        if (!blocking) {                                                       \
+        if (errno != EINTR && !blocking) {                                     \
           errno = EWOULDBLOCK;                                                 \
         }                                                                      \
         return -1;                                                             \
       }                                                                        \
+      errno = 0;                                                               \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     const auto& packet = *maybe;                                               \
     if (packet.size() == 0) {                                                  \
       close();                                                                 \
+      errno = 0;                                                               \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     if (packet.size() <= count - total_read) {                                 \
@@ -221,10 +226,12 @@ namespace BlightProtocol {
     std::memcpy(dest + total_read, packet.data(), to_copy);                    \
     total_read += to_copy;                                                     \
     if (packet.size() <= to_copy) {                                            \
+      errno = 0;                                                               \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     unread.set_size(packet.size() - to_copy);                                  \
     std::memcpy(unread.data(), packet.data() + to_copy, unread.size());        \
+    errno = 0;                                                                 \
     return static_cast<ssize_t>(total_read);                                   \
   }
 
@@ -276,6 +283,7 @@ namespace BlightProtocol {
           return -1;
       }
     }
+    errno = 0;
     return static_cast<ssize_t>(total_read);
   }
 #undef readBuffer
