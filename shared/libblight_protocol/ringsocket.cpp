@@ -133,13 +133,12 @@ namespace BlightProtocol {
     Packet<P> packet;                                                          \
     packet.set_size(static_cast<uint16_t>(chunk));                             \
     std::memcpy(packet.data(), src + total_written, chunk);                    \
-    auto buffer =                                                              \
-      reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
-    if (buffer == nullptr) {                                                   \
+    auto _buffer = reinterpret_cast<RingBuffer<Packet<P>, Q>*>(buffer.get());  \
+    if (_buffer == nullptr) {                                                  \
       errno = EPIPE;                                                           \
       return total_written;                                                    \
     }                                                                          \
-    if (!blocking && buffer->full()) {                                         \
+    if (!blocking && _buffer->full()) {                                        \
       if (total_written > 0) {                                                 \
         errno = 0;                                                             \
         return static_cast<ssize_t>(total_written);                            \
@@ -147,10 +146,11 @@ namespace BlightProtocol {
       errno = EWOULDBLOCK;                                                     \
       return -1;                                                               \
     }                                                                          \
-    buffer->insert(packet);                                                    \
+    _buffer->insert(packet);                                                   \
   }
 
   ssize_t RingSocket::write(const void* data, size_t count) {
+    std::shared_ptr<void> buffer = this->buffer;
     if (buffer == nullptr) {
       errno = EPIPE;
       return -1;
@@ -194,13 +194,12 @@ namespace BlightProtocol {
 
 #define readBuffer(P, Q)                                                       \
   {                                                                            \
-    auto buffer =                                                              \
-      reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
-    if (buffer->empty() && total_read > 0) {                                   \
+    auto _buffer = reinterpret_cast<RingBuffer<Packet<P>, Q>*>(buffer.get());  \
+    if (_buffer->empty() && total_read > 0) {                                  \
       errno = 0;                                                               \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
-    auto maybe = blocking ? buffer->wait_for_values() : buffer->take();        \
+    auto maybe = blocking ? _buffer->wait_for_values() : _buffer->take();      \
     if (!maybe.has_value()) {                                                  \
       if (total_read == 0) {                                                   \
         if (errno != EINTR && !blocking) {                                     \
@@ -236,6 +235,7 @@ namespace BlightProtocol {
   }
 
   ssize_t RingSocket::read(void* buf, size_t count) {
+    std::shared_ptr<void> buffer = this->buffer;
     if (buffer == nullptr) {
       errno = EPIPE;
       return -1;
