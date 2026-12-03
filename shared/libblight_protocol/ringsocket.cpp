@@ -132,15 +132,15 @@ namespace BlightProtocol {
     Packet<P> packet;                                                          \
     packet.set_size(static_cast<uint16_t>(chunk));                             \
     std::memcpy(packet.data(), src + total_written, chunk);                    \
-    if (!is_blocking() && is_full()) {                                         \
-      errno = EWOULDBLOCK;                                                     \
-      break;                                                                   \
-    }                                                                          \
     auto buffer =                                                              \
       reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
     if (buffer == nullptr) {                                                   \
       errno = EPIPE;                                                           \
       return total_written;                                                    \
+    }                                                                          \
+    if (!blocking && buffer->full()) {                                         \
+      errno = EWOULDBLOCK;                                                     \
+      break;                                                                   \
     }                                                                          \
     buffer->insert(packet);                                                    \
   }
@@ -158,11 +158,12 @@ namespace BlightProtocol {
       return 0;
     }
     size_t total_written = 0;
+    auto chunk_size = this->chunk_size();
     const uint8_t* src = static_cast<const uint8_t*>(data);
     while (total_written < count) {
       size_t chunk = count - total_written;
-      if (chunk > chunk_size()) {
-        chunk = chunk_size();
+      if (chunk > chunk_size) {
+        chunk = chunk_size;
       }
       switch (size) {
         case Small:
@@ -303,7 +304,7 @@ namespace BlightProtocol {
           return -1;
       }
     }
-    if (fd > 0) {
+    if (fd >= 0) {
       ::close(fd);
       fd = -1;
     }
