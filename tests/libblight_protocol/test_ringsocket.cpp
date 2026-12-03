@@ -1,17 +1,15 @@
 #include "test_ringsocket.h"
 
-#include <cstring>
-#include <libblight_protocol/ringsocket.h>
-
+#include <QException>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <ctime>
+#include <optional>
+#include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <thread>
-#include <tuple>
 #include <unistd.h>
-#include <vector>
 
 using namespace BlightProtocol;
 
@@ -22,39 +20,43 @@ test_RingSocket::~test_RingSocket() {}
 void
 test_RingSocket::test_write_read_round_trip() {
   auto socket = RingSocket::create(true);
+  QVERIFY2(socket != nullptr, strerror(errno));
   const char* data = "hello world";
-  QCOMPARE(socket->write(data, 11), 11);
+  QVERIFY2(socket->write(data, 11) == 11, strerror(errno));
   char buf[64];
-  QCOMPARE(socket->read(buf, 11), 11);
+  QVERIFY2(socket->read(buf, 11) == 11, strerror(errno));
   QCOMPARE(memcmp(buf, data, 11), 0);
 }
 
 void
 test_RingSocket::test_write_splits_large_data() {
   auto socket = RingSocket::create(true);
+  QVERIFY2(socket != nullptr, strerror(errno));
   char data[500];
   for (int i = 0; i < 500; i++) {
     data[i] = 'A';
   }
-  QCOMPARE(socket->write(data, 500), 500);
+  QVERIFY2(socket->write(data, 500) == 500, strerror(errno));
   char buf[500];
-  QCOMPARE(socket->read(buf, 500), 500);
+  QVERIFY2(socket->read(buf, 500) == 500, strerror(errno));
   QCOMPARE(memcmp(buf, data, 500), 0);
 }
 
 void
 test_RingSocket::test_nonblocking_write_when_full() {
   auto socket = RingSocket::create(false);
+  QVERIFY2(socket != nullptr, strerror(errno));
   char data[512];
-  QCOMPARE(socket->write(data, 512), 512);
+  QVERIFY2(socket->write(data, 512) == 512, strerror(errno));
   char buf[512];
-  QCOMPARE(socket->read(buf, 512), 512);
+  QVERIFY2(socket->read(buf, 512) == 512, strerror(errno));
   QCOMPARE(memcmp(buf, data, 512), 0);
 }
 
 void
 test_RingSocket::test_nonblocking_read_when_empty() {
   auto socket = RingSocket::create(false);
+  QVERIFY2(socket != nullptr, strerror(errno));
   char buf[64];
   QCOMPARE(socket->read(buf, 64), -1);
 }
@@ -62,12 +64,13 @@ test_RingSocket::test_nonblocking_read_when_empty() {
 void
 test_RingSocket::test_eof_sentinel_packet() {
   auto [writer, reader] = RingSocket::create_pair(false);
+  QVERIFY2(writer != nullptr && reader != nullptr, strerror(errno));
 
   const char* data = "hello peer";
-  QCOMPARE(writer->write(data, 10), 10);
+  QVERIFY2(writer->write(data, 10) == 10, strerror(errno));
 
   char buf[64];
-  QCOMPARE(reader->read(buf, 10), 10);
+  QVERIFY2(reader->read(buf, 10) == 10, strerror(errno));
   QCOMPARE(memcmp(buf, data, 10), 0);
 
   QCOMPARE(writer->close(), 0);
@@ -77,7 +80,7 @@ test_RingSocket::test_eof_sentinel_packet() {
 void
 test_RingSocket::test_close_twice_returns_ebadf() {
   auto socket = RingSocket::create(true);
-
+  QVERIFY2(socket != nullptr, strerror(errno));
   QCOMPARE(socket->close(), 0);
   errno = 0;
   QCOMPARE(socket->close(), -1);
@@ -91,7 +94,7 @@ test_RingSocket::test_close_twice_returns_ebadf() {
 void
 test_RingSocket::test_blocking_full_then_read_unblocks() {
   auto socket = RingSocket::create(true);
-
+  QVERIFY2(socket != nullptr, strerror(errno));
   char data[32];
   for (int i = 0; i < 5; i++) {
     for (int j = 0; j < 32; j++) {
@@ -109,8 +112,7 @@ test_RingSocket::test_blocking_full_then_read_unblocks() {
 void
 test_RingSocket::test_read_write_pair() {
   auto [writer, reader] = RingSocket::create_pair(true);
-  QVERIFY(writer != nullptr);
-  QVERIFY(reader != nullptr);
+  QVERIFY2(writer != nullptr && reader != nullptr, strerror(errno));
   char msg[6]{"Hello"};
   QVERIFY(writer->write(msg, sizeof(msg)) == sizeof(msg));
   char data[7]{"xxxxx"};
@@ -118,10 +120,79 @@ test_RingSocket::test_read_write_pair() {
   QVERIFY2(strcmp(data, msg) == 0, data);
 }
 
+#define RUN_SPEED_TEST(PACKET_SIZE_NAME, PACKET_SIZE_VALUE)                    \
+  {                                                                            \
+    auto max = Packet<PACKET_SIZE_VALUE>::MAX_DATA;                            \
+    unsigned short retries = 3;                                                \
+    while (retries--) {                                                        \
+      auto [maybe, err] = run_speed_test(PacketSize::PACKET_SIZE_NAME, max);   \
+      QVERIFY2(!err.has_value(), err.has_value() ? err.value().c_str() : "");  \
+      QVERIFY(maybe.has_value());                                              \
+      auto [x, y] = maybe.value();                                             \
+      if (x > y && retries == 0) {                                             \
+        QVERIFY2(                                                              \
+          false,                                                               \
+          QString(                                                             \
+            #PACKET_SIZE_NAME                                                  \
+            " %1 Packet: ringsocket p95 %2 ms vs socketpair p95 %3 ms"         \
+          )                                                                    \
+            .arg(max)                                                          \
+            .arg(x)                                                            \
+            .arg(y)                                                            \
+            .toStdString()                                                     \
+            .c_str()                                                           \
+        );                                                                     \
+      }                                                                        \
+    }                                                                          \
+  }
+
 void
-test_RingSocket::test_ringsocket_vs_socketpair_speed() {
-  constexpr int kIterations = 100;
-  constexpr size_t kTestDataSize = 255;
+test_RingSocket::test_ringsocket_vs_socketpair_speed_small() {
+  RUN_SPEED_TEST(Small, 256);
+  RUN_SPEED_TEST(Medium, 1024);
+  RUN_SPEED_TEST(Large, 4096);
+}
+
+void
+test_RingSocket::test_ringsocket_vs_socketpair_speed_medium() {
+  RUN_SPEED_TEST(Small, 256);
+  RUN_SPEED_TEST(Medium, 1024);
+  RUN_SPEED_TEST(Large, 4096);
+}
+
+void
+test_RingSocket::test_ringsocket_vs_socketpair_speed_large() {
+  RUN_SPEED_TEST(Small, 256);
+  RUN_SPEED_TEST(Medium, 1024);
+  RUN_SPEED_TEST(Large, 4096);
+}
+
+#undef RUN_SPEED_TEST
+
+#define VERIFY_RETURN(cond, msg)                                               \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      return {                                                                 \
+        std::optional<std::pair<double, double>>{},                            \
+        std::optional<std::string>{msg}                                        \
+      };                                                                       \
+    }                                                                          \
+  } while (0)
+
+std::pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
+test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
+  constexpr int kIterations = 500;
+  const char* name = [size] {
+    switch (size) {
+      case PacketSize::Small:
+        return "Small";
+      case PacketSize::Medium:
+        return "Medium";
+      case PacketSize::Large:
+        return "Large";
+    }
+    return "Unknown";
+  }();
 
   char write_data[kTestDataSize];
   for (size_t i = 0; i < kTestDataSize; i++) {
@@ -137,26 +208,29 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed() {
     int sv[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
 
-    auto sp_writer_thread = std::thread([sv, kTestDataSize, write_data] {
+    std::string err{};
+    auto sp_writer_thread = std::thread([sv, kTestDataSize, &write_data, &err] {
       size_t total_written = 0;
       while (total_written < kTestDataSize) {
         ssize_t size = kTestDataSize - total_written;
         ssize_t n = write(sv[1], write_data + total_written, size);
-        if (n < 0) {
-          QVERIFY2(false, strerror(errno));
+        if (n <= 0) {
+          err = std::string{strerror(errno)};
+          return;
         }
-        QVERIFY2(
-          n == size,
-          QString("%0 != %1, %2")
-            .arg(n)
-            .arg(size)
-            .arg(strerror(errno))
-            .toStdString()
-            .c_str()
-        );
+        if (n != size) {
+          err = QString("%0 != %1, %2")
+                  .arg(n)
+                  .arg(size)
+                  .arg(strerror(errno))
+                  .toStdString();
+          return;
+        }
         total_written += static_cast<size_t>(n);
       }
-      close(sv[1]);
+      if (close(sv[1]) != 0) {
+        err = std::string{strerror(errno)};
+      }
     });
 
     char read_buf[kTestDataSize];
@@ -173,37 +247,42 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed() {
     }
     clock_gettime(CLOCK_MONOTONIC, &end);
     sp_writer_thread.join();
-    close(sv[0]);
+    VERIFY_RETURN(err.empty(), err);
+    VERIFY_RETURN(close(sv[0]) == 0, strerror(errno));
     double socketpair_ms = (end.tv_sec - start.tv_sec) * 1000.0 +
                            (end.tv_nsec - start.tv_nsec) / 1e6;
     socketpair_times.push_back(socketpair_ms);
   }
-  for (int iter = 0; iter < kIterations; iter++) {
-    auto [writer, reader] = RingSocket::create_pair(true);
-    QVERIFY(writer != nullptr);
-    QVERIFY(reader != nullptr);
 
-    auto writer_thread = std::thread([writer, kTestDataSize, write_data] {
-      size_t total_written = 0;
-      while (total_written < kTestDataSize) {
-        ssize_t size = kTestDataSize - total_written;
-        ssize_t n = writer->write(write_data + total_written, size);
-        if (n < 0) {
-          QVERIFY2(false, strerror(errno));
+  for (int iter = 0; iter < kIterations; iter++) {
+    auto [writer, reader] = RingSocket::create_pair(true, size);
+    VERIFY_RETURN(writer != nullptr && reader != nullptr, "create_pair failed");
+
+    std::string err{};
+    auto writer_thread =
+      std::thread([writer, kTestDataSize, &write_data, &err] {
+        size_t total_written = 0;
+        while (total_written < kTestDataSize) {
+          ssize_t size = kTestDataSize - total_written;
+          ssize_t n = writer->write(write_data + total_written, size);
+          if (n <= 0) {
+            err = std::string{strerror(errno)};
+            return;
+          }
+          if (n != size) {
+            err = QString("%0 != %1, %2")
+                    .arg(n)
+                    .arg(size)
+                    .arg(strerror(errno))
+                    .toStdString();
+            return;
+          }
+          total_written += static_cast<size_t>(n);
         }
-        QVERIFY2(
-          n == size,
-          QString("%0 != %1, %2")
-            .arg(n)
-            .arg(size)
-            .arg(strerror(errno))
-            .toStdString()
-            .c_str()
-        );
-        total_written += static_cast<size_t>(n);
-      }
-      writer->close();
-    });
+        if (writer->close() != 0) {
+          err = std::string{strerror(errno)};
+        }
+      });
 
     char ringsock_read_buf[kTestDataSize];
     size_t total_read = 0;
@@ -220,7 +299,8 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed() {
     }
     clock_gettime(CLOCK_MONOTONIC, &end);
     writer_thread.join();
-    reader->close();
+    VERIFY_RETURN(err.empty(), err);
+    VERIFY_RETURN(reader->close() == 0, "reader close failed");
     double ringsocket_ms = (end.tv_sec - start.tv_sec) * 1000.0 +
                            (end.tv_nsec - start.tv_nsec) / 1e6;
     ringsocket_times.push_back(ringsocket_ms);
@@ -237,6 +317,7 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed() {
     }
     double mean = sum / times.size();
     double median = sorted[times.size() / 2];
+    double p95 = sorted[static_cast<size_t>(times.size() * 0.95)];
     double variance = 0.0;
     for (double t : times) {
       double diff = t - mean;
@@ -244,52 +325,61 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed() {
     }
     variance /= times.size();
     double stddev = std::sqrt(variance);
-    return std::make_tuple(min, max, mean, median, stddev);
+    return std::make_tuple(min, max, mean, median, p95, stddev);
   };
 
-  auto [sp_min, sp_max, sp_mean, sp_median, sp_stddev] =
+  auto [sp_min, sp_max, sp_mean, sp_median, sp_p95, sp_stddev] =
     compute_stats(socketpair_times);
-  auto [rs_min, rs_max, rs_mean, rs_median, rs_stddev] =
+  auto [rs_min, rs_max, rs_mean, rs_median, rs_p95, rs_stddev] =
     compute_stats(ringsocket_times);
 
-  fprintf(stderr, "\n=== Performance Statistics (ms) ===\n");
-  fprintf(
-    stderr,
-    "               %s      %s     %s    %s    %s\n",
-    "min",
-    "max",
-    "mean",
-    "median",
-    "stddev"
-  );
-  fprintf(
-    stderr,
-    "socketpair %8.2f %8.2f %8.2f %8.2f %8.2f\n",
-    sp_min,
-    sp_max,
-    sp_mean,
-    sp_median,
-    sp_stddev
-  );
-  fprintf(
-    stderr,
-    "ringsocket %8.2f %8.2f %8.2f %8.2f %8.2f\n",
-    rs_min,
-    rs_max,
-    rs_mean,
-    rs_median,
-    rs_stddev
-  );
-  fprintf(stderr, "ratio (rs/sp) %8.2f%%\n", (rs_mean / sp_mean) * 100.0);
-  fprintf(stderr, "==================================\n\n");
-
-  QVERIFY2(
-    rs_mean <= sp_mean * 1.1,
-    QString("ringsocket mean %0 ms vs socketpair %1 ms (ratio: %2)")
-      .arg(rs_mean)
-      .arg(sp_mean)
-      .arg((rs_mean / sp_mean) * 100.0)
-      .toStdString()
-      .c_str()
-  );
+  if (getenv("PERFORMANCE_DEBUG") != nullptr) {
+    fprintf(
+      stderr,
+      "\n===== Performance Statistics %s Packet %zu (ms) =====\n",
+      name,
+      kTestDataSize
+    );
+    fprintf(
+      stderr,
+      "               %s      %s     %s    %s     %s    %s\n",
+      "min",
+      "max",
+      "mean",
+      "median",
+      "p95",
+      "stddev"
+    );
+    fprintf(
+      stderr,
+      "socketpair %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n",
+      sp_min,
+      sp_max,
+      sp_mean,
+      sp_median,
+      sp_p95,
+      sp_stddev
+    );
+    fprintf(
+      stderr,
+      "ringsocket %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n",
+      rs_min,
+      rs_max,
+      rs_mean,
+      rs_median,
+      rs_p95,
+      rs_stddev
+    );
+    fprintf(
+      stderr,
+      "===================================================================="
+      "\n\n"
+    );
+  }
+  return {
+    std::optional<std::pair<double, double>>({rs_p95, sp_p95}),
+    std::optional<std::string>{}
+  };
 }
+
+#undef VERIFY_RETURN

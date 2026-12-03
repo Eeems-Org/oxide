@@ -1,6 +1,13 @@
 #pragma once
 #include "autotest.h"
 
+#include <libblight_protocol/ringsocket.h>
+#include <optional>
+#include <string>
+#include <utility>
+
+using namespace BlightProtocol;
+
 class test_RingSocket : public QObject {
   Q_OBJECT
 
@@ -17,5 +24,12 @@ private slots:
   void test_close_twice_returns_ebadf();
   void test_blocking_full_then_read_unblocks();
   void test_read_write_pair();
-  void test_ringsocket_vs_socketpair_speed();
+  void test_ringsocket_vs_socketpair_speed_small();
+  void test_ringsocket_vs_socketpair_speed_medium();
+  void test_ringsocket_vs_socketpair_speed_large();
+
+private:
+  std::
+    pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
+    run_speed_test(PacketSize size, size_t kTestDataSize);
 };

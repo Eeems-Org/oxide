@@ -8,48 +8,101 @@
 
 namespace BlightProtocol {
 
-  RingSocket::RingSocket(int fd)
-    : RingSocket(
-        fd,
-        std::make_shared<RingSocketBuffer>(
-          RingSocketBuffer::fromSharedMemory(fd)
-        )
-      ) {}
+  inline std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer(
+    bool blocking
+  ) {
+    switch (size) {
+      case Small: {
+        auto [fd, buffer] =
+          RingBuffer<Packet<256>, 256>::createSharedMemory(!blocking);
+        return {fd, std::shared_ptr<RingBuffer<Packet<256>, 256>>(buffer)};
+      }
+      case Medium: {
+        auto [fd, buffer] =
+          RingBuffer<Packet<1024>, 64>::createSharedMemory(!blocking);
+        return {fd, std::shared_ptr<RingBuffer<Packet<1024>, 64>>(buffer)};
+      }
+      case Large: {
+        auto [fd, buffer] =
+          RingBuffer<Packet<4096>, 16>::createSharedMemory(!blocking);
+        return {fd, std::shared_ptr<RingBuffer<Packet<4096>, 16>>(buffer)};
+      }
+      default:
+        errno = EINVAL;
+        return {-1, nullptr};
+    }
+  }
 
-  RingSocket::RingSocket(int fd, std::shared_ptr<RingSocketBuffer> buffer)
+  inline std::shared_ptr<void> RingSocket::fromMemory(int fd, PacketSize size) {
+    switch (size) {
+      case Small:
+        return std::shared_ptr<RingBuffer<Packet<256>, 256>>(
+          RingBuffer<Packet<256>, 256>::fromSharedMemory(fd)
+        );
+      case Medium:
+        return std::shared_ptr<RingBuffer<Packet<1024>, 64>>(
+          RingBuffer<Packet<1024>, 64>::fromSharedMemory(fd)
+        );
+      case Large:
+        return std::shared_ptr<RingBuffer<Packet<4096>, 16>>(
+          RingBuffer<Packet<4096>, 16>::fromSharedMemory(fd)
+        );
+      default:
+        errno = EINVAL;
+        return nullptr;
+    }
+  }
+
+  RingSocket::RingSocket(int fd, PacketSize size)
+    : RingSocket(fd, std::shared_ptr<void>(fromMemory(fd, size)), size) {}
+
+  RingSocket::RingSocket(int fd, std::shared_ptr<void> buffer, PacketSize size)
     : fd{fd}
-    , buffer{std::move(buffer)} {}
+    , buffer{std::move(buffer)}
+    , size{size} {}
 
-  RingSocket::RingSocket(bool blocking) {
-    auto [fd, buffer] = RingSocketBuffer::createSharedMemory(!blocking);
+  RingSocket::RingSocket(bool blocking, PacketSize size)
+    : fd{-1}
+    , buffer{nullptr}
+    , size{size} {
+    auto [fd, buffer] = createBuffer(blocking);
     this->fd = fd;
-    this->buffer = std::shared_ptr<RingSocketBuffer>(buffer);
+    this->buffer = buffer;
   }
 
-  std::shared_ptr<RingSocket> RingSocket::create(bool blocking) {
-    return std::shared_ptr<RingSocket>(new RingSocket(blocking));
+  std::shared_ptr<RingSocket>
+  RingSocket::create(bool blocking, PacketSize size) {
+    auto socket = new RingSocket(blocking, size);
+    if (socket->handle() == -1) {
+      delete socket;
+      return nullptr;
+    }
+    return std::shared_ptr<RingSocket>(socket);
   }
 
-  std::shared_ptr<RingSocket> RingSocket::open(int fd) {
-    auto* buffer = RingSocketBuffer::fromSharedMemory(fd);
+  std::shared_ptr<RingSocket> RingSocket::open(int fd, PacketSize size) {
+    auto buffer = fromMemory(fd, size);
     return buffer != nullptr
-             ? std::shared_ptr<RingSocket>(
-                 new RingSocket(fd, std::shared_ptr<RingSocketBuffer>(buffer))
-               )
+             ? std::shared_ptr<RingSocket>(new RingSocket(fd, buffer, size))
              : nullptr;
   }
 
   std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
-  RingSocket::create_pair(bool blocking) {
-    auto socket0 = create(blocking);
+  RingSocket::create_pair(bool blocking, PacketSize size) {
+    auto socket0 = create(blocking, size);
     if (socket0 == nullptr) {
       return {nullptr, nullptr};
     }
-    auto socket1 = open(socket0->handle());
+    auto socket1 = open(socket0->handle(), size);
     if (socket1 == nullptr) {
+      socket0->close();
       return {nullptr, nullptr};
     }
     return {socket0, socket1};
+  }
+
+  RingSocket::~RingSocket() {
+    close();
   }
 
   ssize_t RingSocket::write(const void* data, size_t count) {
@@ -64,20 +117,79 @@ namespace BlightProtocol {
     const uint8_t* src = static_cast<const uint8_t*>(data);
     while (total_written < count) {
       size_t chunk = count - total_written;
-      if (chunk > 255) {
-        chunk = 255;
+      if (chunk > chunk_size()) {
+        chunk = chunk_size();
       }
-      Packet packet;
-      packet.size = static_cast<uint8_t>(chunk);
-      std::memcpy(packet.data, src + total_written, chunk);
-      if (!is_blocking() && buffer->full()) {
+      uint8_t* packet_data;
+      void* _packet;
+      switch (size) {
+        case Small: {
+          auto packet = new Packet<256>();
+          packet->set_size(static_cast<uint16_t>(chunk));
+          packet_data = packet->data();
+          _packet = reinterpret_cast<void*>(packet);
+          break;
+        }
+        case Medium: {
+          auto packet = new Packet<1024>();
+          packet->set_size(static_cast<uint16_t>(chunk));
+          packet_data = packet->data();
+          _packet = reinterpret_cast<void*>(packet);
+          break;
+        }
+        case Large: {
+          auto packet = new Packet<4096>();
+          packet->set_size(static_cast<uint16_t>(chunk));
+          packet_data = packet->data();
+          _packet = reinterpret_cast<void*>(packet);
+          break;
+        }
+      }
+      std::memcpy(packet_data, src + total_written, chunk);
+      if (!is_blocking() && is_full()) {
         errno = EWOULDBLOCK;
         break;
       }
-      buffer->insert(packet);
+      switch (size) {
+        case Small: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<256>, 256>*>(this->buffer.get());
+          auto packet = reinterpret_cast<Packet<256>*>(_packet);
+          buffer->insert(*packet);
+          delete packet;
+          break;
+        }
+        case Medium: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(this->buffer.get());
+          auto packet = reinterpret_cast<Packet<1024>*>(_packet);
+          buffer->insert(*packet);
+          delete packet;
+          break;
+        }
+        case Large: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(this->buffer.get());
+          auto packet = reinterpret_cast<Packet<4096>*>(_packet);
+          buffer->insert(*packet);
+          delete packet;
+          break;
+        }
+      }
+
       total_written += chunk;
     }
     return total_written > 0 ? static_cast<ssize_t>(total_written) : -1;
+  }
+
+  inline ssize_t return_value(size_t total_read, bool is_blocking) {
+    if (total_read == 0) {
+      if (is_blocking) {
+        errno = EWOULDBLOCK;
+      }
+      return -1;
+    }
+    return static_cast<ssize_t>(total_read);
   }
 
   ssize_t RingSocket::read(void* buf, size_t count) {
@@ -91,70 +203,170 @@ namespace BlightProtocol {
     }
     size_t total_read = 0;
     uint8_t* dest = static_cast<uint8_t*>(buf);
-    if (unread.size > 0) {
-      size_t unread_available = static_cast<size_t>(unread.size);
+    if (unread.size() > 0) {
+      size_t unread_available = static_cast<size_t>(unread.size());
       size_t to_copy = unread_available;
       if (to_copy > count - total_read) {
         to_copy = count - total_read;
       }
       if (to_copy > 0) {
-        std::memcpy(dest + total_read, unread.data, to_copy);
+        std::memcpy(dest + total_read, unread.data(), to_copy);
         total_read += to_copy;
       }
       if (to_copy < unread_available) {
-        std::memmove(unread.data, unread.data + to_copy, unread.size - to_copy);
+        std::memmove(
+          unread.data(), unread.data() + to_copy, unread.size() - to_copy
+        );
       }
-      unread.size -= to_copy;
+      unread.set_size(unread.size() - to_copy);
     }
 
+    size_t size;
+    uint8_t* data;
     while (total_read < count) {
-      auto maybe = is_blocking() ? buffer->wait_for_values() : buffer->take();
-      if (!maybe.has_value()) {
-        if (total_read == 0) {
-          if (is_blocking()) {
-            errno = EAGAIN;
+      switch (this->size) {
+        case Small: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<256>, 256>*>(this->buffer.get());
+          auto maybe =
+            is_blocking() ? buffer->wait_for_values() : buffer->take();
+          if (!maybe.has_value()) {
+            return return_value(total_read, is_blocking());
           }
-          return -1;
+          auto packet = maybe.value();
+          size = packet.size();
+          data = packet.data();
+          break;
         }
-        return static_cast<ssize_t>(total_read);
+        case Medium: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(this->buffer.get());
+          auto maybe =
+            is_blocking() ? buffer->wait_for_values() : buffer->take();
+          if (!maybe.has_value()) {
+            return return_value(total_read, is_blocking());
+          }
+          auto packet = maybe.value();
+          size = packet.size();
+          data = packet.data();
+          break;
+        }
+        case Large: {
+          auto buffer =
+            reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(this->buffer.get());
+          auto maybe =
+            is_blocking() ? buffer->wait_for_values() : buffer->take();
+          if (!maybe.has_value()) {
+            return return_value(total_read, is_blocking());
+          }
+          auto packet = maybe.value();
+          size = packet.size();
+          data = packet.data();
+          break;
+        }
+        default:
+          errno = EINVAL;
+          return -1;
       }
-      Packet& packet = maybe.value();
-      if (packet.size == 0) {
+      if (size == 0) {
         break;
       }
-      size_t size = static_cast<size_t>(packet.size);
       if (size <= count - total_read) {
-        std::memcpy(dest + total_read, packet.data, size);
+        std::memcpy(dest + total_read, data, size);
         total_read += size;
         continue;
       }
       size_t to_copy = count - total_read;
-      std::memcpy(dest + total_read, packet.data, to_copy);
+      std::memcpy(dest + total_read, data, to_copy);
       total_read += to_copy;
-      if (packet.size <= to_copy) {
-        unread.size = 0;
+      if (size <= to_copy) {
+        unread.set_size(0);
         break;
       }
-      unread.size = packet.size - to_copy;
-      std::memcpy(unread.data, packet.data + to_copy, unread.size);
+      unread.set_size(size - to_copy);
+      std::memcpy(unread.data(), data + to_copy, unread.size());
       break;
     }
     return static_cast<ssize_t>(total_read);
   }
 
   int RingSocket::close() {
-    std::shared_ptr<RingSocketBuffer> buffer = std::move(this->buffer);
+    std::shared_ptr<void> buffer = std::move(this->buffer);
     if (buffer == nullptr) {
       errno = EBADF;
       return -1;
     }
     this->buffer = nullptr;
-    Packet packet{};
-    buffer->insert(packet);
+    switch (size) {
+      case Small: {
+        Packet<256> packet{};
+        reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
+          ->insert(packet);
+        break;
+      }
+      case Medium: {
+        Packet<1024> packet{};
+        reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
+          ->insert(packet);
+        break;
+      }
+      case Large: {
+        Packet<4096> packet{};
+        reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
+          ->insert(packet);
+        break;
+      }
+      default:
+        errno = EBADF;
+        return -1;
+    }
+    if (fd > 0) {
+      ::close(fd);
+      fd = -1;
+    }
     return 0;
   }
 
-  template class LIBBLIGHT_PROTOCOL_EXPORT
-    RingBuffer<Packet, RING_SOCKET_QUEUE_SIZE>;
+  bool RingSocket::is_blocking() {
+    if (buffer == nullptr) {
+      return true;
+    }
+    switch (size) {
+      case Small:
+        return !reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
+                  ->can_overflow();
+      case Medium:
+        return !reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
+                  ->can_overflow();
+      case Large:
+        return !reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
+                  ->can_overflow();
+      default:
+        return true;
+    }
+  }
+
+  bool RingSocket::is_full() {
+    if (buffer == nullptr) {
+      return true;
+    }
+    switch (size) {
+      case Small:
+        return reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
+          ->full();
+      case Medium:
+        return reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
+          ->full();
+      case Large:
+        return reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
+          ->full();
+      default:
+        return true;
+    }
+  }
+
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<256>, 256>;
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<1024>, 64>;
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<4096>, 16>;
 
 }
