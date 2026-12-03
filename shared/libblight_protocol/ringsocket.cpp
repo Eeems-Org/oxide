@@ -190,10 +190,13 @@ namespace BlightProtocol {
   {                                                                            \
     auto buffer =                                                              \
       reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
-    auto maybe = is_blocking() ? buffer->wait_for_values() : buffer->take();   \
+    if (buffer->empty() && total_read > 0) {                                   \
+      return static_cast<ssize_t>(total_read);                                 \
+    }                                                                          \
+    auto maybe = blocking ? buffer->wait_for_values() : buffer->take();        \
     if (!maybe.has_value()) {                                                  \
       if (total_read == 0) {                                                   \
-        if (is_blocking()) {                                                   \
+        if (blocking) {                                                        \
           errno = EWOULDBLOCK;                                                 \
         }                                                                      \
         return -1;                                                             \
