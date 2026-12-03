@@ -896,6 +896,9 @@ namespace Input {
     auto& info = *devices.at(device);
     if (info.ringBuffer == nullptr) {
       auto [fd, buffer] = Blight::EvdevRingBuffer::createSharedMemory(true);
+      if (buffer == nullptr) {
+        return -1;
+      }
       close(fd);
       info.ringBuffer = std::shared_ptr<Blight::EvdevRingBuffer>(buffer);
     }
