@@ -8,23 +8,18 @@
 
 namespace BlightProtocol {
 
-  inline std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer(
-    bool blocking
-  ) {
+  inline std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer() {
     switch (size) {
       case Small: {
-        auto [fd, buffer] =
-          RingBuffer<Packet<256>, 256>::createSharedMemory(!blocking);
+        auto [fd, buffer] = RingBuffer<Packet<256>, 256>::createSharedMemory();
         return {fd, std::shared_ptr<RingBuffer<Packet<256>, 256>>(buffer)};
       }
       case Medium: {
-        auto [fd, buffer] =
-          RingBuffer<Packet<1024>, 64>::createSharedMemory(!blocking);
+        auto [fd, buffer] = RingBuffer<Packet<1024>, 64>::createSharedMemory();
         return {fd, std::shared_ptr<RingBuffer<Packet<1024>, 64>>(buffer)};
       }
       case Large: {
-        auto [fd, buffer] =
-          RingBuffer<Packet<4096>, 16>::createSharedMemory(!blocking);
+        auto [fd, buffer] = RingBuffer<Packet<4096>, 16>::createSharedMemory();
         return {fd, std::shared_ptr<RingBuffer<Packet<4096>, 16>>(buffer)};
       }
       default:
@@ -53,19 +48,33 @@ namespace BlightProtocol {
     }
   }
 
-  RingSocket::RingSocket(int fd, PacketSize size)
-    : RingSocket(fd, std::shared_ptr<void>(fromMemory(fd, size)), size) {}
+  RingSocket::RingSocket(int fd, bool blocking, PacketSize size)
+    : RingSocket(
+        fd,
+        std::shared_ptr<void>(fromMemory(fd, size)),
+        blocking,
+        size
+      ) {}
 
-  RingSocket::RingSocket(int fd, std::shared_ptr<void> buffer, PacketSize size)
-    : fd{fd}
+  RingSocket::RingSocket(
+    int fd,
+    std::shared_ptr<void> buffer,
+    bool blocking,
+    PacketSize size
+  )
+    : blocking{blocking}
+    , writable{false}
+    , fd{fd}
     , buffer{std::move(buffer)}
     , size{size} {}
 
   RingSocket::RingSocket(bool blocking, PacketSize size)
-    : fd{-1}
+    : blocking{blocking}
+    , writable{true}
+    , fd{-1}
     , buffer{nullptr}
     , size{size} {
-    auto [fd, buffer] = createBuffer(blocking);
+    auto [fd, buffer] = createBuffer();
     this->fd = fd;
     this->buffer = buffer;
   }
@@ -82,11 +91,13 @@ namespace BlightProtocol {
     return std::shared_ptr<RingSocket>(socket);
   }
 
-  std::shared_ptr<RingSocket> RingSocket::open(int fd, PacketSize size) {
+  std::shared_ptr<RingSocket>
+  RingSocket::open(int fd, bool blocking, PacketSize size) {
     auto buffer = fromMemory(fd, size);
-    return buffer != nullptr
-             ? std::shared_ptr<RingSocket>(new RingSocket(fd, buffer, size))
-             : nullptr;
+    return buffer != nullptr ? std::shared_ptr<RingSocket>(
+                                 new RingSocket(fd, buffer, blocking, size)
+                               )
+                             : nullptr;
   }
 
   std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
@@ -102,7 +113,7 @@ namespace BlightProtocol {
       errno = _errno;
       return {nullptr, nullptr};
     }
-    auto socket1 = open(fd, size);
+    auto socket1 = open(fd, blocking, size);
     if (socket1 == nullptr) {
       auto _errno = errno;
       socket0->close();
@@ -139,6 +150,10 @@ namespace BlightProtocol {
       errno = EPIPE;
       return -1;
     }
+    if (!writable) {
+      errno = EBADF;
+      return -1;
+    }
     if (count == 0) {
       return 0;
     }
@@ -168,16 +183,6 @@ namespace BlightProtocol {
     return total_written > 0 ? static_cast<ssize_t>(total_written) : -1;
   }
 
-  inline ssize_t return_value(size_t total_read, bool is_blocking) {
-    if (total_read == 0) {
-      if (is_blocking) {
-        errno = EWOULDBLOCK;
-      }
-      return -1;
-    }
-    return static_cast<ssize_t>(total_read);
-  }
-
 #undef writeBuffer
 
 #define readBuffer(P, Q)                                                       \
@@ -186,7 +191,13 @@ namespace BlightProtocol {
       reinterpret_cast<RingBuffer<Packet<P>, Q>*>(this->buffer.get());         \
     auto maybe = is_blocking() ? buffer->wait_for_values() : buffer->take();   \
     if (!maybe.has_value()) {                                                  \
-      return return_value(total_read, is_blocking());                          \
+      if (total_read == 0) {                                                   \
+        if (is_blocking()) {                                                   \
+          errno = EWOULDBLOCK;                                                 \
+        }                                                                      \
+        return -1;                                                             \
+      }                                                                        \
+      return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     const auto& packet = *maybe;                                               \
     if (packet.size() == 0) {                                                  \
@@ -210,6 +221,10 @@ namespace BlightProtocol {
 
   ssize_t RingSocket::read(void* buf, size_t count) {
     if (buffer == nullptr) {
+      errno = EPIPE;
+      return -1;
+    }
+    if (writable) {
       errno = EBADF;
       return -1;
     }
@@ -263,28 +278,30 @@ namespace BlightProtocol {
       return -1;
     }
     this->buffer = nullptr;
-    switch (size) {
-      case Small: {
-        Packet<256> packet{};
-        reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
-          ->insert(packet);
-        break;
+    if (writable) {
+      switch (size) {
+        case Small: {
+          Packet<256> packet{};
+          reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
+            ->insert(packet);
+          break;
+        }
+        case Medium: {
+          Packet<1024> packet{};
+          reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
+            ->insert(packet);
+          break;
+        }
+        case Large: {
+          Packet<4096> packet{};
+          reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
+            ->insert(packet);
+          break;
+        }
+        default:
+          errno = EBADF;
+          return -1;
       }
-      case Medium: {
-        Packet<1024> packet{};
-        reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
-          ->insert(packet);
-        break;
-      }
-      case Large: {
-        Packet<4096> packet{};
-        reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
-          ->insert(packet);
-        break;
-      }
-      default:
-        errno = EBADF;
-        return -1;
     }
     if (fd > 0) {
       ::close(fd);
@@ -294,22 +311,17 @@ namespace BlightProtocol {
   }
 
   bool RingSocket::is_blocking() {
-    if (buffer == nullptr) {
-      return true;
-    }
-    switch (size) {
-      case Small:
-        return !reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
-                  ->can_overflow();
-      case Medium:
-        return !reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
-                  ->can_overflow();
-      case Large:
-        return !reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
-                  ->can_overflow();
-      default:
-        return true;
-    }
+    return blocking;
+  }
+
+  int RingSocket::handle() {
+    return fd;
+  }
+  bool RingSocket::is_writable() {
+    return writable;
+  }
+  void RingSocket::set_writable(bool writable) {
+    this->writable = writable;
   }
 
   bool RingSocket::is_full() {

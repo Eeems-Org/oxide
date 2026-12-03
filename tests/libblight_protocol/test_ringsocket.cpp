@@ -21,9 +21,11 @@ void
 test_RingSocket::test_write_read_round_trip() {
   auto socket = RingSocket::create(true);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
   const char* data = "hello world";
   QVERIFY2(socket->write(data, 11) == 11, strerror(errno));
   char buf[64];
+  socket->set_writable(false);
   QVERIFY2(socket->read(buf, 11) == 11, strerror(errno));
   QCOMPARE(memcmp(buf, data, 11), 0);
 }
@@ -32,11 +34,13 @@ void
 test_RingSocket::test_write_splits_large_data() {
   auto socket = RingSocket::create(true);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
   char data[500];
   for (int i = 0; i < 500; i++) {
     data[i] = 'A';
   }
   QVERIFY2(socket->write(data, 500) == 500, strerror(errno));
+  socket->set_writable(false);
   char buf[500];
   QVERIFY2(socket->read(buf, 500) == 500, strerror(errno));
   QCOMPARE(memcmp(buf, data, 500), 0);
@@ -46,8 +50,10 @@ void
 test_RingSocket::test_nonblocking_write_when_full() {
   auto socket = RingSocket::create(false);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
   char data[512];
   QVERIFY2(socket->write(data, 512) == 512, strerror(errno));
+  socket->set_writable(false);
   char buf[512];
   QVERIFY2(socket->read(buf, 512) == 512, strerror(errno));
   QCOMPARE(memcmp(buf, data, 512), 0);
@@ -57,6 +63,8 @@ void
 test_RingSocket::test_nonblocking_read_when_empty() {
   auto socket = RingSocket::create(false);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
+  socket->set_writable(false);
   char buf[64];
   QCOMPARE(socket->read(buf, 64), -1);
 }
@@ -65,6 +73,8 @@ void
 test_RingSocket::test_eof_sentinel_packet() {
   auto [writer, reader] = RingSocket::create_pair(false);
   QVERIFY2(writer != nullptr && reader != nullptr, strerror(errno));
+  QVERIFY(writer->is_writable());
+  QVERIFY(!reader->is_writable());
 
   const char* data = "hello peer";
   QVERIFY2(writer->write(data, 10) == 10, strerror(errno));
@@ -78,31 +88,36 @@ test_RingSocket::test_eof_sentinel_packet() {
 }
 
 void
-test_RingSocket::test_close_twice_returns_ebadf() {
+test_RingSocket::test_close_twice_returns_epipe() {
   auto socket = RingSocket::create(true);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
   QCOMPARE(socket->close(), 0);
   errno = 0;
   QCOMPARE(socket->close(), -1);
   QCOMPARE(errno, EBADF);
   char buf[64];
   errno = 0;
+  socket->set_writable(false);
   QCOMPARE(socket->read(buf, 64), -1);
-  QCOMPARE(errno, EBADF);
+  QCOMPARE(errno, EPIPE);
 }
 
 void
 test_RingSocket::test_blocking_full_then_read_unblocks() {
   auto socket = RingSocket::create(true);
   QVERIFY2(socket != nullptr, strerror(errno));
+  QVERIFY(socket->is_writable());
   char data[32];
   for (int i = 0; i < 5; i++) {
     for (int j = 0; j < 32; j++) {
       data[j] = 'a' + i;
     }
-    QCOMPARE(socket->write(data, 32), 32);
+    socket->set_writable(true);
+    QVERIFY2(socket->write(data, 32) == 32, strerror(errno));
     char buf[32];
-    QCOMPARE(socket->read(buf, 32), 32);
+    socket->set_writable(false);
+    QVERIFY2(socket->read(buf, 32) == 32, strerror(errno));
     for (int j = 0; j < 32; j++) {
       QCOMPARE(buf[j], data[j]);
     }
@@ -113,10 +128,12 @@ void
 test_RingSocket::test_read_write_pair() {
   auto [writer, reader] = RingSocket::create_pair(true);
   QVERIFY2(writer != nullptr && reader != nullptr, strerror(errno));
+  QVERIFY(writer->is_writable());
+  QVERIFY(!reader->is_writable());
   char msg[6]{"Hello"};
-  QVERIFY(writer->write(msg, sizeof(msg)) == sizeof(msg));
+  QVERIFY2(writer->write(msg, sizeof(msg)) == sizeof(msg), strerror(errno));
   char data[7]{"xxxxx"};
-  reader->read(data, sizeof(msg));
+  QVERIFY2(reader->read(data, sizeof(msg)) == sizeof(msg), strerror(errno));
   QVERIFY2(strcmp(data, msg) == 0, data);
 }
 
@@ -220,6 +237,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
         ssize_t n = write(sv[1], write_data + total_written, size);
         if (n <= 0) {
           err = std::string{strerror(errno)};
+          close(sv[1]);
           return;
         }
         if (n != size) {
@@ -228,6 +246,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
                   .arg(size)
                   .arg(strerror(errno))
                   .toStdString();
+          close(sv[1]);
           return;
         }
         total_written += static_cast<size_t>(n);
@@ -261,6 +280,8 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
   for (int iter = 0; iter < kIterations; iter++) {
     auto [writer, reader] = RingSocket::create_pair(true, size);
     VERIFY_RETURN(writer != nullptr && reader != nullptr, "create_pair failed");
+    VERIFY_RETURN(writer->is_writable(), "writer is not writable");
+    VERIFY_RETURN(!reader->is_writable(), "reader is writable");
 
     std::string err{};
     auto writer_thread =
@@ -271,6 +292,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
           ssize_t n = writer->write(write_data + total_written, size);
           if (n <= 0) {
             err = std::string{strerror(errno)};
+            writer->close();
             return;
           }
           if (n != size) {
@@ -279,6 +301,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
                     .arg(size)
                     .arg(strerror(errno))
                     .toStdString();
+            writer->close();
             return;
           }
           total_written += static_cast<size_t>(n);

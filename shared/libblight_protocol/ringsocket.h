@@ -50,7 +50,7 @@ namespace BlightProtocol {
     static std::shared_ptr<RingSocket>
     create(bool blocking = true, PacketSize size = PacketSize::Small);
     static std::shared_ptr<RingSocket>
-    open(int fd, PacketSize size = PacketSize::Small);
+    open(int fd, bool blocking = true, PacketSize size = PacketSize::Small);
     static std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
     create_pair(bool blocking = true, PacketSize size = PacketSize::Small);
 
@@ -64,14 +64,23 @@ namespace BlightProtocol {
     ssize_t read(void* buf, size_t count);
     int close();
     bool is_blocking();
-    inline int handle() { return fd; }
+    int handle();
+    bool is_writable();
+    void set_writable(bool writable);
 
   protected:
-    explicit RingSocket(int fd, PacketSize size);
-    explicit RingSocket(int fd, std::shared_ptr<void> buffer, PacketSize size);
+    explicit RingSocket(int fd, bool blocking, PacketSize size);
+    explicit RingSocket(
+      int fd,
+      std::shared_ptr<void> buffer,
+      bool blocking,
+      PacketSize size
+    );
     explicit RingSocket(bool blocking, PacketSize size);
 
   private:
+    bool blocking;
+    bool writable;
     int fd;
     std::shared_ptr<void> buffer;
     PacketSize size;
@@ -90,7 +99,7 @@ namespace BlightProtocol {
           return -1;
       }
     }
-    inline std::pair<int, std::shared_ptr<void>> createBuffer(bool blocking);
+    inline std::pair<int, std::shared_ptr<void>> createBuffer();
     static std::shared_ptr<void> fromMemory(int fd, PacketSize size);
   };
 }
