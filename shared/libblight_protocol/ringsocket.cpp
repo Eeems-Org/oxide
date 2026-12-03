@@ -140,8 +140,11 @@ namespace BlightProtocol {
       return total_written;                                                    \
     }                                                                          \
     if (!blocking && buffer->full()) {                                         \
+      if (total_written > 0) {                                                 \
+        return static_cast<ssize_t>(total_written);                            \
+      }                                                                        \
       errno = EWOULDBLOCK;                                                     \
-      break;                                                                   \
+      return -1;                                                               \
     }                                                                          \
     buffer->insert(packet);                                                    \
   }
