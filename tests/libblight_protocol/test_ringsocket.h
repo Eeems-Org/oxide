@@ -2,7 +2,10 @@
 #include "autotest.h"
 
 #include <libblight_protocol/ringsocket.h>
+
 #include <optional>
+#include <pthread.h>
+#include <sched.h>
 #include <string>
 #include <utility>
 
@@ -29,6 +32,8 @@ private slots:
   void test_ringsocket_vs_socketpair_speed_large();
 
 private:
+  int policy_;
+  sched_param params_;
   std::
     pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
     run_speed_test(PacketSize size, size_t kTestDataSize);

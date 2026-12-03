@@ -1,11 +1,12 @@
 #include "test_ringsocket.h"
 
-#include <QException>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <ctime>
 #include <optional>
+#include <pthread.h>
+#include <sched.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -13,9 +14,18 @@
 
 using namespace BlightProtocol;
 
-test_RingSocket::test_RingSocket() {}
+test_RingSocket::test_RingSocket() {
+  pthread_t self = pthread_self();
+  pthread_getschedparam(self, &policy_, &params_);
+  sched_param param{};
+  param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+  pthread_setschedparam(self, SCHED_FIFO, &param);
+}
 
-test_RingSocket::~test_RingSocket() {}
+test_RingSocket::~test_RingSocket() {
+  pthread_t self = pthread_self();
+  pthread_setschedparam(self, policy_, &params_);
+}
 
 void
 test_RingSocket::test_write_read_round_trip() {
@@ -255,6 +265,11 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
         err = std::string{strerror(errno)};
       }
     });
+    sched_param sp_param{};
+    sp_param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+    pthread_setschedparam(
+      sp_writer_thread.native_handle(), SCHED_FIFO, &sp_param
+    );
 
     char read_buf[kTestDataSize];
     size_t total_read = 0;
@@ -310,6 +325,9 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
           err = std::string{strerror(errno)};
         }
       });
+    sched_param param{};
+    param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+    pthread_setschedparam(writer_thread.native_handle(), SCHED_FIFO, &param);
 
     char ringsock_read_buf[kTestDataSize];
     size_t total_read = 0;
