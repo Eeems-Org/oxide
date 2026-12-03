@@ -75,7 +75,6 @@ namespace BlightProtocol {
     size_t size();
     void interrupt() noexcept;
     bool can_overflow();
-    static void operator delete(void* ptr) noexcept;
   };
 
   template<typename T, size_t Size>
@@ -95,6 +94,15 @@ namespace BlightProtocol {
     RingBuffer& operator=(const RingBuffer&) = delete;
     RingBuffer(RingBuffer&&) = delete;
     RingBuffer& operator=(RingBuffer&&) = delete;
+
+    static void operator delete(void* ptr) noexcept {
+      if (ptr == nullptr) {
+        return;
+      }
+      RingBufferBase::unmapSharedMemoryInstance(
+        ptr, sizeof(RingBuffer<T, Size>)
+      );
+    }
 
     void insert(const T& event) {
       uint32_t h = reserveHead(Size);

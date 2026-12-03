@@ -19,15 +19,6 @@ namespace BlightProtocol {
 
   RingBufferBase::~RingBufferBase() {}
 
-  void RingBufferBase::operator delete(void* ptr) noexcept {
-    if (ptr == nullptr) {
-      return;
-    }
-    unmapSharedMemoryInstance(
-      ptr, reinterpret_cast<RingBufferBase*>(ptr)->size()
-    );
-  }
-
   bool RingBufferBase::futex_wait(
     AtomicWord& word,
     uint32_t expected,
