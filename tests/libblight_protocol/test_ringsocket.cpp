@@ -150,8 +150,8 @@ test_RingSocket::test_read_write_pair() {
 #define RUN_SPEED_TEST(PACKET_SIZE_NAME, PACKET_SIZE_VALUE)                    \
   {                                                                            \
     auto max = Packet<PACKET_SIZE_VALUE>::MAX_DATA;                            \
-    unsigned short retries = 3;                                                \
-    while (retries--) {                                                        \
+    unsigned short retries = 4;                                                \
+    while (--retries) {                                                        \
       auto [maybe, err] = run_speed_test(PacketSize::PACKET_SIZE_NAME, max);   \
       QVERIFY2(!err.has_value(), err.has_value() ? err.value().c_str() : "");  \
       QVERIFY(maybe.has_value());                                              \
@@ -237,7 +237,9 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
 
   for (int iter = 0; iter < kIterations; iter++) {
     int sv[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    VERIFY_RETURN(
+      socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, strerror(errno)
+    );
 
     std::string err{};
     auto sp_writer_thread = std::thread([sv, kTestDataSize, &write_data, &err] {
@@ -278,15 +280,14 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
     while (total_read < kTestDataSize) {
       ssize_t n =
         read(sv[0], read_buf + total_read, kTestDataSize - total_read);
-      if (n <= 0) {
-        break;
-      }
+      VERIFY_RETURN(n > 0, strerror(errno));
       total_read += static_cast<size_t>(n);
     }
     clock_gettime(CLOCK_MONOTONIC, &end);
     sp_writer_thread.join();
+    auto res = close(sv[0]);
     VERIFY_RETURN(err.empty(), err);
-    VERIFY_RETURN(close(sv[0]) == 0, strerror(errno));
+    VERIFY_RETURN(res == 0, strerror(errno));
     double socketpair_ms = (end.tv_sec - start.tv_sec) * 1000.0 +
                            (end.tv_nsec - start.tv_nsec) / 1e6;
     socketpair_times.push_back(socketpair_ms);
@@ -337,9 +338,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t kTestDataSize) {
       ssize_t n = reader->read(
         ringsock_read_buf + total_read, kTestDataSize - total_read
       );
-      if (n <= 0) {
-        break;
-      }
+      VERIFY_RETURN(n > 0, strerror(errno));
       total_read += static_cast<size_t>(n);
     }
     clock_gettime(CLOCK_MONOTONIC, &end);
