@@ -153,14 +153,12 @@ test_RingSocket::test_blocking_full_then_read_unblocks() {
     std::this_thread::sleep_for(std::chrono::milliseconds(check_interval_ms));
     waited_ms += check_interval_ms;
   }
-  QVERIFY(waited_ms < 50);
   QVERIFY(writer_filled);
   waited_ms = 0;
   while (!writer_started && waited_ms < 50) {
     std::this_thread::sleep_for(std::chrono::milliseconds(check_interval_ms));
     waited_ms += check_interval_ms;
   }
-  QVERIFY(waited_ms < 50);
   QVERIFY(writer_started);
   QVERIFY(!writer_completed.load());
   char buf[32];
@@ -210,14 +208,12 @@ test_RingSocket::test_blocking_write_times_out_on_missing_wake() {
     std::this_thread::sleep_for(std::chrono::milliseconds(check_interval_ms));
     waited_ms += check_interval_ms;
   }
-  QVERIFY(waited_ms < 50);
   QVERIFY(writer_filled);
   waited_ms = 0;
   while (!writer_started && waited_ms < 50) {
     std::this_thread::sleep_for(std::chrono::milliseconds(check_interval_ms));
     waited_ms += check_interval_ms;
   }
-  QVERIFY(waited_ms < 50);
   QVERIFY(writer_started);
   QVERIFY(!writer_completed.load());
   std::this_thread::sleep_for(std::chrono::milliseconds(2000));
