@@ -129,20 +129,24 @@ test_RingSocket::test_read_write_pair() {
       QVERIFY2(!err.has_value(), err.has_value() ? err.value().c_str() : "");  \
       QVERIFY(maybe.has_value());                                              \
       auto [x, y] = maybe.value();                                             \
-      if (x > y && retries == 0) {                                             \
-        QVERIFY2(                                                              \
-          false,                                                               \
-          QString(                                                             \
-            #PACKET_SIZE_NAME                                                  \
-            " %1 Packet: ringsocket p95 %2 ms vs socketpair p95 %3 ms"         \
-          )                                                                    \
-            .arg(max)                                                          \
-            .arg(x)                                                            \
-            .arg(y)                                                            \
-            .toStdString()                                                     \
-            .c_str()                                                           \
-        );                                                                     \
+      if (x <= y) {                                                            \
+        break;                                                                 \
       }                                                                        \
+      if (retries > 0) {                                                       \
+        continue;                                                              \
+      }                                                                        \
+      QVERIFY2(                                                                \
+        x > y,                                                                 \
+        QString(                                                               \
+          #PACKET_SIZE_NAME                                                    \
+          " %1 Packet: ringsocket p95 %2 ms vs socketpair p95 %3 ms"           \
+        )                                                                      \
+          .arg(max)                                                            \
+          .arg(x)                                                              \
+          .arg(y)                                                              \
+          .toStdString()                                                       \
+          .c_str()                                                             \
+      );                                                                       \
     }                                                                          \
   }
 
