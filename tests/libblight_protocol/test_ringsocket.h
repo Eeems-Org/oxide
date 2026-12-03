@@ -26,6 +26,7 @@ private slots:
   void test_eof_sentinel_packet();
   void test_close_twice_returns_epipe();
   void test_blocking_full_then_read_unblocks();
+  void test_blocking_write_times_out_on_missing_wake();
   void test_read_write_pair();
   void test_ringsocket_vs_socketpair_speed_small();
   void test_ringsocket_vs_socketpair_speed_medium();

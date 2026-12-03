@@ -64,6 +64,7 @@ namespace BlightProtocol {
     ssize_t read(void* buf, size_t count);
     int close();
     bool is_blocking();
+    void set_blocking(bool blocking);
     int handle();
     bool is_writable();
     void set_writable(bool writable);

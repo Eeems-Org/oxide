@@ -320,6 +320,10 @@ namespace BlightProtocol {
     return blocking;
   }
 
+  void RingSocket::set_blocking(bool blocking) {
+    this->blocking = blocking;
+  }
+
   int RingSocket::handle() {
     return fd;
   }
