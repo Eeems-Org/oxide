@@ -40,16 +40,13 @@ namespace BlightProtocol {
     std::atomic<bool> tail_interrupted;
     bool allow_overflow;
 
-    RingBufferBase(bool allow_overflow) noexcept
-      : head{0}
-      , tail{0}
-      , overflow{0}
-      , head_interrupted{false}
-      , tail_interrupted{false}
-      , allow_overflow{allow_overflow} {}
+    RingBufferBase(bool allow_overflow) noexcept;
+    ~RingBufferBase();
 
     RingBufferBase(const RingBufferBase&) = delete;
     RingBufferBase& operator=(const RingBufferBase&) = delete;
+    RingBufferBase(RingBufferBase&&) = delete;
+    RingBufferBase& operator=(RingBufferBase&&) = delete;
 
     static bool
     futex_wait(AtomicWord& word, uint32_t expected, int timeout = 0) noexcept;
@@ -77,6 +74,8 @@ namespace BlightProtocol {
     bool overflowed();
     size_t size();
     void interrupt() noexcept;
+    bool can_overflow();
+    static void operator delete(void* ptr) noexcept;
   };
 
   template<typename T, size_t Size>
@@ -94,6 +93,8 @@ namespace BlightProtocol {
 
     RingBuffer(const RingBuffer&) = delete;
     RingBuffer& operator=(const RingBuffer&) = delete;
+    RingBuffer(RingBuffer&&) = delete;
+    RingBuffer& operator=(RingBuffer&&) = delete;
 
     void insert(const T& event) {
       uint32_t h = reserveHead(Size);

@@ -14,6 +14,8 @@ private slots:
   void test_nonblocking_write_when_full();
   void test_nonblocking_read_when_empty();
   void test_eof_sentinel_packet();
+  void test_close_twice_returns_ebadf();
   void test_blocking_full_then_read_unblocks();
+  void test_read_write_pair();
   void test_ringsocket_vs_socketpair_speed();
 };

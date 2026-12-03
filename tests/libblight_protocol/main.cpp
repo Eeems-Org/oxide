@@ -12,7 +12,7 @@
 
 #include "autotest.h"
 #include "test.h"
-#include "test_ringocket.h"
+#include "test_ringsocket.h"
 
 DECLARE_TEST(test_RingSocket)
 

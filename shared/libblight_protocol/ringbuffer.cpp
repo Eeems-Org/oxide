@@ -9,6 +9,25 @@
 #include <unistd.h>
 
 namespace BlightProtocol {
+  RingBufferBase::RingBufferBase(bool allow_overflow) noexcept
+    : head{0}
+    , tail{0}
+    , overflow{0}
+    , head_interrupted{false}
+    , tail_interrupted{false}
+    , allow_overflow{allow_overflow} {}
+
+  RingBufferBase::~RingBufferBase() {}
+
+  void RingBufferBase::operator delete(void* ptr) noexcept {
+    if (ptr == nullptr) {
+      return;
+    }
+    unmapSharedMemoryInstance(
+      ptr, reinterpret_cast<RingBufferBase*>(ptr)->size()
+    );
+  }
+
   bool RingBufferBase::futex_wait(
     AtomicWord& word,
     uint32_t expected,
@@ -197,6 +216,9 @@ namespace BlightProtocol {
     tail_interrupted.store(true, std::memory_order_release);
     futex_wake(head);
     futex_wake(tail);
+  }
+  bool RingBufferBase::can_overflow() {
+    return allow_overflow;
   }
 
   template class LIBBLIGHT_PROTOCOL_EXPORT
