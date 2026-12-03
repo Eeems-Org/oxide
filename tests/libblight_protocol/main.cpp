@@ -25,7 +25,8 @@ create_test_input_buffer() {
   if (mem == MAP_FAILED) {
     return NULL;
   }
-  auto rb = new (mem) BlightProtocol::EvdevRingBuffer(false);
+  auto [fd, rb] = BlightProtocol::EvdevRingBuffer::createSharedMemory(false);
+  close(fd);
   struct input_event ev;
   std::memset(&ev, 0, sizeof(ev));
   ev.type = EV_KEY;

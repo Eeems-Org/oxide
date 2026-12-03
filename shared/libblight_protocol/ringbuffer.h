@@ -85,7 +85,7 @@ namespace BlightProtocol {
     );
     static constexpr size_t MASK = Size - 1;
 
-  public:
+  private:
     RingBuffer(bool allow_overflow = false) noexcept
       : RingBufferBase{allow_overflow}
       , values{} {}
@@ -95,6 +95,7 @@ namespace BlightProtocol {
     RingBuffer(RingBuffer&&) = delete;
     RingBuffer& operator=(RingBuffer&&) = delete;
 
+  public:
     static void operator delete(void* ptr) noexcept {
       if (ptr == nullptr) {
         return;

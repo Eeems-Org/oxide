@@ -109,14 +109,15 @@ namespace BlightProtocol {
     auto fd = dup(socket0->handle());
     if (fd < 0) {
       auto _errno = errno;
-      socket0->close();
+      socket0.reset();
       errno = _errno;
       return {nullptr, nullptr};
     }
     auto socket1 = open(fd, blocking, size);
     if (socket1 == nullptr) {
       auto _errno = errno;
-      socket0->close();
+      socket0.reset();
+      ::close(fd);
       errno = _errno;
       return {nullptr, nullptr};
     }
@@ -196,7 +197,7 @@ namespace BlightProtocol {
     auto maybe = blocking ? buffer->wait_for_values() : buffer->take();        \
     if (!maybe.has_value()) {                                                  \
       if (total_read == 0) {                                                   \
-        if (blocking) {                                                        \
+        if (!blocking) {                                                       \
           errno = EWOULDBLOCK;                                                 \
         }                                                                      \
         return -1;                                                             \
@@ -205,6 +206,7 @@ namespace BlightProtocol {
     }                                                                          \
     const auto& packet = *maybe;                                               \
     if (packet.size() == 0) {                                                  \
+      close();                                                                 \
       return static_cast<ssize_t>(total_read);                                 \
     }                                                                          \
     if (packet.size() <= count - total_read) {                                 \
