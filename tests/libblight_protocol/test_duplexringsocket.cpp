@@ -172,7 +172,6 @@ run_speed_test(PacketSize size, size_t data_size) {
           break;
         }
       }
-      close(sv[1]);
     });
     sched_param sp_param{};
     sp_param.sched_priority = sched_get_priority_max(SCHED_FIFO);
