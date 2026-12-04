@@ -1,7 +1,11 @@
 #include "test_duplexringsocket.h"
 
+#include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
+#include <vector>
+
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -111,6 +115,200 @@ test_DuplexRingSocket::test_index_out_of_range() {
   auto socket = DuplexRingSocket::create(true, PacketSize::Small);
   QVERIFY2(socket != nullptr, strerror(errno));
   QVERIFY_THROWS_EXCEPTION(std::out_of_range, socket->operator[](2));
+}
+
+std::pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
+test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
+  constexpr int test_duration_ms = 1000;
+  const char* name = [size] {
+    switch (size) {
+      case PacketSize::Small:
+        return "Small";
+      case PacketSize::Medium:
+        return "Medium";
+      case PacketSize::Large:
+        return "Large";
+    }
+    return "Unknown";
+  }();
+  std::vector<char> write_data(data_size);
+  for (size_t i = 0; i < data_size; i++) {
+    write_data[i] = static_cast<char>(i % 256);
+  }
+  size_t sp_bytes = ([&]() -> size_t {
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+      return static_cast<size_t>(-1);
+    }
+    std::atomic<bool> stop{false};
+    std::atomic<size_t> total_read{0};
+    auto writer = std::thread([sv, &write_data, &stop] {
+      while (!stop.load()) {
+        ssize_t n = write(sv[1], write_data.data(), write_data.size());
+        if (n <= 0) {
+          if (n < 0 && errno == EAGAIN) {
+            continue;
+          }
+          stop.store(true);
+          break;
+        }
+      }
+      close(sv[1]);
+    });
+    sched_param sp_param{};
+    sp_param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+    pthread_setschedparam(writer.native_handle(), SCHED_FIFO, &sp_param);
+    std::vector<char> read_buf(data_size);
+    auto reader = std::thread([sv, &stop, &read_buf, &total_read] {
+      while (!stop.load()) {
+        ssize_t n = read(sv[0], read_buf.data(), read_buf.size());
+        if (n <= 0) {
+          if (n < 0 && errno == EAGAIN) {
+            continue;
+          }
+          break;
+        }
+        total_read += n;
+      }
+      close(sv[0]);
+    });
+    pthread_setschedparam(reader.native_handle(), SCHED_FIFO, &sp_param);
+    std::this_thread::sleep_for(std::chrono::milliseconds(test_duration_ms));
+    size_t bytes = total_read.load();
+    stop.store(true);
+    writer.join();
+    reader.join();
+    close(sv[1]);
+    return bytes;
+  })();
+  if (sp_bytes == static_cast<size_t>(-1)) {
+    return {
+      std::optional<std::pair<double, double>>{},
+      std::optional<std::string>{"socketpair failed"}
+    };
+  }
+  size_t rs_bytes = ([&]() -> size_t {
+    auto socket0 = DuplexRingSocket::create(true, size);
+    if (socket0 == nullptr) {
+      return static_cast<size_t>(-1);
+    }
+    auto socket1 = DuplexRingSocket::fromMemory(socket0->handle(), true, size);
+    if (socket1 == nullptr) {
+      return static_cast<size_t>(-1);
+    }
+    std::atomic<bool> stop{false};
+    std::atomic<size_t> total_read{0};
+    auto writer = std::thread([socket0, &write_data, &stop] {
+      socket0->get(0)->set_writable(true);
+      while (!stop.load()) {
+        ssize_t n =
+          socket0->get(0)->write(write_data.data(), write_data.size());
+        if (n <= 0) {
+          if (n < 0 && errno == EAGAIN) {
+            continue;
+          }
+          stop.store(true);
+          break;
+        }
+      }
+      socket0->get(0)->set_writable(false);
+    });
+    sched_param sp_param{};
+    sp_param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+    pthread_setschedparam(writer.native_handle(), SCHED_FIFO, &sp_param);
+    std::vector<char> read_buf(data_size);
+    auto reader = std::thread([socket1, &stop, &read_buf, &total_read] {
+      socket1->get(0)->set_writable(false);
+      while (!stop.load()) {
+        ssize_t n = socket1->get(0)->read(read_buf.data(), read_buf.size());
+        if (n <= 0) {
+          if (n < 0 && errno == EAGAIN) {
+            continue;
+          }
+          break;
+        }
+        total_read += n;
+      }
+    });
+    pthread_setschedparam(reader.native_handle(), SCHED_FIFO, &sp_param);
+    std::this_thread::sleep_for(std::chrono::milliseconds(test_duration_ms));
+    size_t bytes = total_read.load();
+    stop.store(true);
+    writer.join();
+    reader.join();
+    socket0->close();
+    socket1->close();
+    return bytes;
+  })();
+  if (rs_bytes == static_cast<size_t>(-1)) {
+    return {
+      std::optional<std::pair<double, double>>{},
+      std::optional<std::string>{"duplexring failed"}
+    };
+  }
+  auto to_human = [](size_t bytes, int duration_ms) -> const char* {
+    static char buf[64];
+    double bps = (bytes * 1000.0) / duration_ms;
+    if (bps >= 1024 * 1024 * 1024) {
+      snprintf(buf, sizeof(buf), "%.2f GB/s", bps / (1024.0 * 1024.0 * 1024.0));
+    } else if (bps >= 1024 * 1024) {
+      snprintf(buf, sizeof(buf), "%.2f MB/s", bps / (1024.0 * 1024.0));
+    } else if (bps >= 1024) {
+      snprintf(buf, sizeof(buf), "%.2f KB/s", bps / 1024.0);
+    } else {
+      snprintf(buf, sizeof(buf), "%.2f B/s", bps);
+    }
+    return buf;
+  };
+  fprintf(
+    stderr,
+    "%s Packet (%zu bytes):\n  socketpair=%s\n  duplexring=%s\n",
+    name,
+    data_size,
+    to_human(sp_bytes, test_duration_ms),
+    to_human(rs_bytes, test_duration_ms)
+  );
+
+  return {
+    std::pair<double, double>(rs_bytes, sp_bytes), std::optional<std::string>{}
+  };
+}
+
+#define RUN_SPEED_TEST(PACKET_SIZE_NAME, PACKET_SIZE_VALUE)                    \
+  {                                                                            \
+    if (std::getenv("PERFORMANCE_DEBUG") == nullptr) {                         \
+      QSKIP("Speed tests skipped");                                            \
+    }                                                                          \
+    auto max = Packet<PACKET_SIZE_VALUE>::MAX_DATA;                            \
+    auto [maybe, err] = run_speed_test(PacketSize::PACKET_SIZE_NAME, max);     \
+    QVERIFY2(!err.has_value(), err.has_value() ? err.value().c_str() : "");    \
+    QVERIFY(maybe.has_value());                                                \
+    auto [rs_avg, sp_avg] = maybe.value();                                     \
+    QVERIFY2(                                                                  \
+      rs_avg >= sp_avg,                                                        \
+      QString("%1 %2 Packet: duplexring %3 vs socketpair %4")                  \
+        .arg(#PACKET_SIZE_NAME)                                                \
+        .arg(max)                                                              \
+        .arg(rs_avg)                                                           \
+        .arg(sp_avg)                                                           \
+        .toStdString()                                                         \
+        .c_str()                                                               \
+    );                                                                         \
+  }
+
+void
+test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_small() {
+  RUN_SPEED_TEST(Small, 256);
+}
+
+void
+test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_medium() {
+  RUN_SPEED_TEST(Medium, 1024);
+}
+
+void
+test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_large() {
+  RUN_SPEED_TEST(Large, 4096);
 }
 
 DECLARE_TEST(test_DuplexRingSocket)
