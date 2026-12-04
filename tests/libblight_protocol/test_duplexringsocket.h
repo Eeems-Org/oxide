@@ -25,9 +25,4 @@ private slots:
   void test_duplexringsocket_vs_socketpair_speed_small();
   void test_duplexringsocket_vs_socketpair_speed_medium();
   void test_duplexringsocket_vs_socketpair_speed_large();
-
-private:
-  std::
-    pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
-    run_speed_test(BlightProtocol::PacketSize size, size_t data_size);
 };

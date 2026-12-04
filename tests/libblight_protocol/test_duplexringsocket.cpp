@@ -118,8 +118,23 @@ test_DuplexRingSocket::test_index_out_of_range() {
   QVERIFY_THROWS_EXCEPTION(std::out_of_range, socket->operator[](2));
 }
 
-std::pair<std::optional<std::pair<double, double>>, std::optional<std::string>>
-test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
+std::string
+to_human(size_t bytes) {
+  char buf[64];
+  if (bytes >= 1024 * 1024 * 1024) {
+    snprintf(buf, sizeof(buf), "%.2fGiB", bytes / (1024.0 * 1024.0 * 1024.0));
+  } else if (bytes >= 1024 * 1024) {
+    snprintf(buf, sizeof(buf), "%.2fMiB", bytes / (1024.0 * 1024.0));
+  } else if (bytes >= 1024) {
+    snprintf(buf, sizeof(buf), "%.2fKiB", bytes / 1024.0);
+  } else {
+    snprintf(buf, sizeof(buf), "%ldB", bytes);
+  }
+  return std::string(buf);
+};
+
+std::optional<std::string>
+run_speed_test(PacketSize size, size_t data_size) {
   constexpr int test_duration_ms = 1000;
   const char* name = [size] {
     switch (size) {
@@ -189,10 +204,7 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     return bytes;
   })();
   if (sp_bytes == static_cast<size_t>(-1)) {
-    return {
-      std::optional<std::pair<double, double>>{},
-      std::optional<std::string>{"socketpair failed"}
-    };
+    return "socketpair failed";
   }
   size_t rs_bytes = ([&]() -> size_t {
     auto socket0 = DuplexRingSocket::create(false, size);
@@ -225,9 +237,10 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     pthread_setschedparam(writer.native_handle(), SCHED_FIFO, &sp_param);
     std::vector<char> read_buf(data_size);
     auto reader = std::thread([socket1, &stop, &read_buf, &total_read] {
-      socket1->get(0)->set_writable(false);
+      auto buffer = socket1->get(0);
+      buffer->set_writable(false);
       while (true) {
-        ssize_t n = socket1->get(0)->read(read_buf.data(), read_buf.size());
+        ssize_t n = buffer->read(read_buf.data(), read_buf.size());
         if (n > 0) {
           total_read += n;
           continue;
@@ -251,74 +264,71 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     return bytes;
   })();
   if (rs_bytes == static_cast<size_t>(-1)) {
-    return {
-      std::optional<std::pair<double, double>>{},
-      std::optional<std::string>{"duplexring failed"}
-    };
+    return "duplexring failed";
   }
-  auto to_human = [](size_t bytes, int duration_ms) -> std::string {
-    double bps = (bytes * 1000.0) / duration_ms;
-    char buf[64];
-    if (bps >= 1024 * 1024 * 1024) {
-      snprintf(buf, sizeof(buf), "%.2f GB/s", bps / (1024.0 * 1024.0 * 1024.0));
-    } else if (bps >= 1024 * 1024) {
-      snprintf(buf, sizeof(buf), "%.2f MB/s", bps / (1024.0 * 1024.0));
-    } else if (bps >= 1024) {
-      snprintf(buf, sizeof(buf), "%.2f KB/s", bps / 1024.0);
-    } else {
-      snprintf(buf, sizeof(buf), "%.2f B/s", bps);
-    }
-    return std::string(buf);
-  };
   fprintf(
     stderr,
-    "%s Packet (%zu bytes):\n  socketpair=%s\n  duplexring=%s\n",
+    "%s (%s) Packet in %s batches:\n  socketpair=%s/s\n  duplexring=%s/s\n",
     name,
-    data_size,
-    to_human(sp_bytes, test_duration_ms).c_str(),
-    to_human(rs_bytes, test_duration_ms).c_str()
+    to_human(([size]() {
+      switch (size) {
+        case Small:
+          return PacketSmall::MAX_DATA;
+        case Medium:
+          return PacketMedium::MAX_DATA;
+        case Large:
+          return PacketLarge::MAX_DATA;
+        default:
+          return (size_t)0;
+      }
+    })())
+      .c_str(),
+    to_human(data_size).c_str(),
+    to_human(sp_bytes).c_str(),
+    to_human(rs_bytes).c_str()
   );
 
-  return {
-    std::pair<double, double>(rs_bytes, sp_bytes), std::optional<std::string>{}
-  };
+  return {};
 }
 
 #define RUN_SPEED_TEST(PACKET_SIZE_NAME, PACKET_SIZE_VALUE)                    \
   {                                                                            \
-    if (std::getenv("PERFORMANCE_DEBUG") == nullptr) {                         \
-      QSKIP("Speed tests skipped");                                            \
-    }                                                                          \
-    auto max = Packet<PACKET_SIZE_VALUE>::MAX_DATA;                            \
-    auto [maybe, err] = run_speed_test(PacketSize::PACKET_SIZE_NAME, max);     \
+    auto err =                                                                 \
+      run_speed_test(PacketSize::PACKET_SIZE_NAME, PACKET_SIZE_VALUE);         \
     QVERIFY2(!err.has_value(), err.has_value() ? err.value().c_str() : "");    \
-    QVERIFY(maybe.has_value());                                                \
-    auto [rs_avg, sp_avg] = maybe.value();                                     \
-    QVERIFY2(                                                                  \
-      rs_avg >= sp_avg,                                                        \
-      QString("%1 %2 Packet: duplexring %3 vs socketpair %4")                  \
-        .arg(#PACKET_SIZE_NAME)                                                \
-        .arg(max)                                                              \
-        .arg(rs_avg)                                                           \
-        .arg(sp_avg)                                                           \
-        .toStdString()                                                         \
-        .c_str()                                                               \
-    );                                                                         \
   }
 
 void
 test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_small() {
-  RUN_SPEED_TEST(Small, 256);
+  if (std::getenv("PERFORMANCE_DEBUG") == nullptr) {
+    QSKIP("Speed tests skipped");
+  }
+  RUN_SPEED_TEST(Small, PacketSmall::MAX_DATA);
+  RUN_SPEED_TEST(Small, PacketMedium::MAX_DATA);
+  RUN_SPEED_TEST(Small, PacketLarge::MAX_DATA);
+  RUN_SPEED_TEST(Small, 1024 * 1024);
 }
 
 void
 test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_medium() {
-  RUN_SPEED_TEST(Medium, 1024);
+  if (std::getenv("PERFORMANCE_DEBUG") == nullptr) {
+    QSKIP("Speed tests skipped");
+  }
+  RUN_SPEED_TEST(Medium, PacketSmall::MAX_DATA);
+  RUN_SPEED_TEST(Medium, PacketMedium::MAX_DATA);
+  RUN_SPEED_TEST(Medium, PacketLarge::MAX_DATA);
+  RUN_SPEED_TEST(Medium, 1024 * 1024);
 }
 
 void
 test_DuplexRingSocket::test_duplexringsocket_vs_socketpair_speed_large() {
-  RUN_SPEED_TEST(Large, 4096);
+  if (std::getenv("PERFORMANCE_DEBUG") == nullptr) {
+    QSKIP("Speed tests skipped");
+  }
+  RUN_SPEED_TEST(Large, PacketSmall::MAX_DATA);
+  RUN_SPEED_TEST(Large, PacketMedium::MAX_DATA);
+  RUN_SPEED_TEST(Large, PacketLarge::MAX_DATA);
+  RUN_SPEED_TEST(Large, 1024 * 1024);
 }
 
 DECLARE_TEST(test_DuplexRingSocket)

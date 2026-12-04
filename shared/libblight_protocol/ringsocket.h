@@ -40,9 +40,12 @@ namespace BlightProtocol {
     uint8_t* data() { return &raw[SIZE_BYTES]; }
     const uint8_t* data() const { return &raw[SIZE_BYTES]; }
   };
-  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<256>, 256>;
-  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<1024>, 64>;
-  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<4096>, 16>;
+  using PacketSmall = Packet<256>;
+  using PacketMedium = Packet<1024>;
+  using PacketLarge = Packet<4096>;
+  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketSmall, 256>;
+  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketMedium, 64>;
+  extern template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketLarge, 16>;
 
   enum PacketSize { Small = 0, Medium = 1, Large = 2 };
 
@@ -87,7 +90,7 @@ namespace BlightProtocol {
     int fd;
     std::shared_ptr<void> buffer;
     PacketSize size;
-    Packet<4096> unread{};
+    PacketLarge unread{};
 
     bool is_full();
     size_t chunk_size();

@@ -9,12 +9,12 @@
 #include <unistd.h>
 
 namespace BlightProtocol {
-  using RingBufferSmall = RingBuffer<Packet<256>, 256>;
-  using RingBufferMedium = RingBuffer<Packet<1024>, 64>;
-  using RingBufferLarge = RingBuffer<Packet<4096>, 16>;
-  using DuplexRingBufferSmall = DuplexRingBuffer<Packet<256>, 256>;
-  using DuplexRingBufferMedium = DuplexRingBuffer<Packet<1024>, 64>;
-  using DuplexRingBufferLarge = DuplexRingBuffer<Packet<4096>, 16>;
+  using RingBufferSmall = RingBuffer<PacketSmall, 256>;
+  using RingBufferMedium = RingBuffer<PacketMedium, 64>;
+  using RingBufferLarge = RingBuffer<PacketLarge, 16>;
+  using DuplexRingBufferSmall = DuplexRingBuffer<PacketSmall, 256>;
+  using DuplexRingBufferMedium = DuplexRingBuffer<PacketMedium, 64>;
+  using DuplexRingBufferLarge = DuplexRingBuffer<PacketLarge, 16>;
 
   std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer(
     PacketSize size
@@ -313,17 +313,17 @@ namespace BlightProtocol {
     if (writable) {
       switch (size) {
         case Small: {
-          Packet<256> packet{};
+          PacketSmall packet{};
           reinterpret_cast<RingBufferSmall*>(buffer.get())->insert(packet);
           break;
         }
         case Medium: {
-          Packet<1024> packet{};
+          PacketMedium packet{};
           reinterpret_cast<RingBufferMedium*>(buffer.get())->insert(packet);
           break;
         }
         case Large: {
-          Packet<4096> packet{};
+          PacketLarge packet{};
           reinterpret_cast<RingBufferLarge*>(buffer.get())->insert(packet);
           break;
         }
@@ -376,11 +376,11 @@ namespace BlightProtocol {
   size_t RingSocket::chunk_size() {
     switch (size) {
       case Small:
-        return Packet<256>::MAX_DATA;
+        return PacketSmall::MAX_DATA;
       case Medium:
-        return Packet<1024>::MAX_DATA;
+        return PacketMedium::MAX_DATA;
       case Large:
-        return Packet<4096>::MAX_DATA;
+        return PacketLarge::MAX_DATA;
       default:
         return -1;
     }
@@ -582,7 +582,7 @@ namespace BlightProtocol {
     return const_cast<DuplexRingSocket*>(this)->operator[](index);
   }
 
-  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<256>, 256>;
-  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<1024>, 64>;
-  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<4096>, 16>;
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketSmall, 256>;
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketMedium, 64>;
+  template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<PacketLarge, 16>;
 }
