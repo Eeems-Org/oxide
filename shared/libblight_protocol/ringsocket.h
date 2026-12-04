@@ -131,7 +131,6 @@ namespace BlightProtocol {
       bool blocking,
       PacketSize size
     );
-    explicit DuplexRingSocket(bool blocking, PacketSize size);
 
   private:
     PacketSize size;

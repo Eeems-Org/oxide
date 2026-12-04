@@ -406,9 +406,36 @@ namespace BlightProtocol {
 
   std::shared_ptr<DuplexRingSocket>
   DuplexRingSocket::create(bool blocking, PacketSize size) {
-    return std::shared_ptr<DuplexRingSocket>(
-      new DuplexRingSocket(blocking, size)
-    );
+    auto [fd, buffer] = ([size]() {
+      switch (size) {
+        case Small:
+          return std::pair<int, std::shared_ptr<void>>(
+            DuplexRingBufferSmall::createSharedMemory()
+          );
+        case Medium:
+          return std::pair<int, std::shared_ptr<void>>(
+            DuplexRingBufferMedium::createSharedMemory()
+          );
+        case Large:
+          return std::pair<int, std::shared_ptr<void>>(
+            DuplexRingBufferLarge::createSharedMemory()
+          );
+        default:
+          errno = EINVAL;
+          return std::pair{-1, std::shared_ptr<void>{nullptr}};
+      }
+    })();
+    if (fd < 0) {
+      return nullptr;
+    }
+    try {
+      return std::shared_ptr<DuplexRingSocket>(
+        new DuplexRingSocket(fd, buffer, blocking, size)
+      );
+    } catch (...) {
+      ::close(fd);
+      throw;
+    }
   }
 
   std::shared_ptr<void> DuplexRingSocket::getBuffer(int index) const {
@@ -477,42 +504,6 @@ namespace BlightProtocol {
     socket1 = RingSocket::open(fd, getBuffer(1), blocking, size);
     if (socket1 == nullptr) {
       throw std::runtime_error(strerror(errno));
-    }
-  }
-
-  DuplexRingSocket::DuplexRingSocket(bool blocking, PacketSize size) try
-    : DuplexRingSocket(
-        ([size]() {
-          auto [fd, buffer] = ([size]() {
-            switch (size) {
-              case Small:
-                return std::pair<int, std::shared_ptr<void>>(
-                  DuplexRingBufferSmall::createSharedMemory()
-                );
-              case Medium:
-                return std::pair<int, std::shared_ptr<void>>(
-                  DuplexRingBufferMedium::createSharedMemory()
-                );
-              case Large:
-                return std::pair<int, std::shared_ptr<void>>(
-                  DuplexRingBufferLarge::createSharedMemory()
-                );
-              default:
-                throw std::out_of_range("Invalid PacketSize");
-            }
-          })();
-          if (fd < 0) {
-            throw std::runtime_error(strerror(errno));
-          }
-          return std::pair{fd, buffer};
-        })(),
-        blocking,
-        size
-      ) {
-  } catch (...) {
-    if (this->fd >= 0) {
-      ::close(this->fd);
-      throw;
     }
   }
 
