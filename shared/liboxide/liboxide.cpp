@@ -57,7 +57,9 @@ namespace Oxide {
   }
   void releaseLock(int fd, char const* lockName) {
     Q_UNUSED(lockName);
-    tryReleaseLock(fd);
+    if (!tryReleaseLock(fd)) {
+      close(fd);
+    }
   }
   bool processExists(pid_t pid) {
     return QFile::exists(QString("/proc/%1").arg(pid));
