@@ -43,14 +43,21 @@ namespace Oxide {
     close(fd);
     return -1;
   }
-  void releaseLock(int fd, char const* lockName) {
+  bool tryReleaseLock(int fd) {
     if (fd < 0) {
-      return;
+      return false;
     }
-    if (!flock(fd, LOCK_UN | LOCK_NB)) {
-      remove(lockName);
+    if (flock(fd, LOCK_UN | LOCK_NB) != 0) {
+      return false;
     }
-    close(fd);
+    if (close(fd) != 0) {
+      return false;
+    }
+    return true;
+  }
+  void releaseLock(int fd, char const* lockName) {
+    Q_UNUSED(lockName);
+    tryReleaseLock(fd);
   }
   bool processExists(pid_t pid) {
     return QFile::exists(QString("/proc/%1").arg(pid));

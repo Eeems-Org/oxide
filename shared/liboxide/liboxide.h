@@ -75,7 +75,13 @@ namespace Oxide {
    * \param fd File descriptor of the lock file
    * \param lockName Path to the lock file
    */
+  [[deprecated("use bool Oxide::tryReleaseLock(int) instead")]]
   LIBOXIDE_EXPORT void releaseLock(int fd, char const* lockName);
+  /*!
+   * \brief Release a lock file
+   * \param fd File descriptor of the lock file
+   */
+  LIBOXIDE_EXPORT bool tryReleaseLock(int fd);
   /*!
    * \brief Checks to see if a process exists
    * \return If the process exists

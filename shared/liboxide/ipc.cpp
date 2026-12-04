@@ -38,7 +38,7 @@ namespace Oxide {
       QFile::remove(m_socketPath);
     }
     if (m_lockFd >= 0) {
-      releaseLock(m_lockFd, m_lockPath.toUtf8().constData());
+      tryReleaseLock(m_lockFd);
       m_lockFd = -1;
     }
   }
@@ -60,7 +60,7 @@ namespace Oxide {
         "IPC: listen failed for " << m_socketPath << ": "
                                   << m_server->errorString()
       );
-      releaseLock(m_lockFd, m_lockPath.toUtf8().constData());
+      tryReleaseLock(m_lockFd);
       m_lockFd = -1;
       auto server = m_server;
       m_server = nullptr;

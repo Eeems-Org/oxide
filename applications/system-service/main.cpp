@@ -156,7 +156,7 @@ main(int argc, char* argv[]) {
   }
   QObject::connect(&app, &QGuiApplication::aboutToQuit, [lock] {
     O_INFO("Releasing lock " << lockPath);
-    Oxide::releaseLock(lock, lockPath);
+    Oxide::tryReleaseLock(lock);
   });
   QTimer::singleShot(0, &app, [] {
     QObject::connect(signalHandler, &SignalHandler::sigTerm, qApp, [] {
