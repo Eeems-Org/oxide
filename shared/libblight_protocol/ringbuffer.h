@@ -220,8 +220,6 @@ namespace BlightProtocol {
       return const_cast<DuplexRingBuffer*>(this)->operator[](index);
     }
 
-    RingBuffer<T, Size>& buffer(int index) const { return (*this)[index]; }
-
     static DuplexRingBuffer<T, Size>* fromSharedMemory(int fd) {
       return static_cast<DuplexRingBuffer<T, Size>*>(
         RingBufferBase::mapSharedMemoryInstance(

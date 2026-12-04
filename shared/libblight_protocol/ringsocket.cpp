@@ -16,7 +16,9 @@ namespace BlightProtocol {
   using DuplexRingBufferMedium = DuplexRingBuffer<Packet<1024>, 64>;
   using DuplexRingBufferLarge = DuplexRingBuffer<Packet<4096>, 16>;
 
-  std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer() {
+  std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer(
+    PacketSize size
+  ) {
     switch (size) {
       case Small: {
         auto [fd, buffer] = RingBufferSmall::createSharedMemory();
@@ -73,24 +75,15 @@ namespace BlightProtocol {
   )
     : blocking{blocking}
     , writable{false}
-    , fd{dup(fd)}
+    , fd{fd}
     , buffer{std::move(buffer)}
     , size{size} {}
 
-  RingSocket::RingSocket(bool blocking, PacketSize size)
-    : blocking{blocking}
-    , writable{true}
-    , fd{-1}
-    , buffer{nullptr}
-    , size{size} {
-    auto [fd, buffer] = createBuffer();
-    this->fd = fd;
-    this->buffer = buffer;
-  }
-
   std::shared_ptr<RingSocket>
   RingSocket::create(bool blocking, PacketSize size) {
-    auto socket = new RingSocket(blocking, size);
+    auto [fd, buffer] = createBuffer(size);
+    auto socket = new RingSocket(fd, buffer, blocking, size);
+    socket->set_writable(true);
     if (socket->handle() == -1) {
       auto _errno = errno;
       delete socket;
@@ -102,11 +95,17 @@ namespace BlightProtocol {
 
   std::shared_ptr<RingSocket>
   RingSocket::open(int fd, bool blocking, PacketSize size, off_t offset) {
-    auto buffer = fromMemory(fd, size, offset);
-    return buffer != nullptr ? std::shared_ptr<RingSocket>(
-                                 new RingSocket(fd, buffer, blocking, size)
-                               )
-                             : nullptr;
+    auto _fd = dup(fd);
+    if (_fd < 0) {
+      return nullptr;
+    }
+    auto buffer = fromMemory(_fd, size, offset);
+    if (buffer == nullptr) {
+      return nullptr;
+    }
+    return std::shared_ptr<RingSocket>(
+      new RingSocket(_fd, buffer, blocking, size)
+    );
   }
 
   std::shared_ptr<RingSocket> RingSocket::open(
@@ -115,8 +114,12 @@ namespace BlightProtocol {
     bool blocking,
     PacketSize size
   ) {
+    auto _fd = dup(fd);
+    if (_fd < 0) {
+      return nullptr;
+    }
     return std::shared_ptr<RingSocket>(
-      new RingSocket(fd, buffer, blocking, size)
+      new RingSocket(_fd, buffer, blocking, size)
     );
   }
 
@@ -385,8 +388,12 @@ namespace BlightProtocol {
 
   std::shared_ptr<DuplexRingSocket>
   DuplexRingSocket::fromMemory(int fd, bool blocking, PacketSize size) {
+    auto _fd = dup(fd);
+    if (_fd < 0) {
+      return nullptr;
+    }
     return std::shared_ptr<DuplexRingSocket>(
-      new DuplexRingSocket(fd, blocking, size)
+      new DuplexRingSocket(_fd, blocking, size)
     );
   }
 
@@ -401,14 +408,17 @@ namespace BlightProtocol {
     switch (size) {
       case Small:
         return std::shared_ptr<void>(
+          buffer,
           &reinterpret_cast<DuplexRingBufferSmall*>(buffer.get())->get(index)
         );
       case Medium:
         return std::shared_ptr<void>(
+          buffer,
           &reinterpret_cast<DuplexRingBufferMedium*>(buffer.get())->get(index)
         );
       case Large:
         return std::shared_ptr<void>(
+          buffer,
           &reinterpret_cast<DuplexRingBufferLarge*>(buffer.get())->get(index)
         );
       default:
@@ -449,6 +459,9 @@ namespace BlightProtocol {
   )
     : size{size}
     , buffer{buffer} {
+    if (buffer == nullptr) {
+      throw std::runtime_error(strerror(errno));
+    }
     socket0 = RingSocket::open(fd, getBuffer(0), blocking, size);
     if (socket0 == nullptr) {
       throw std::runtime_error(strerror(errno));

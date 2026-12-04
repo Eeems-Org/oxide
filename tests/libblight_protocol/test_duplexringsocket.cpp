@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -140,6 +141,9 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
       return static_cast<size_t>(-1);
     }
+    int flags = fcntl(sv[0], F_GETFL, 0);
+    fcntl(sv[0], F_SETFL, flags | O_NONBLOCK);
+    fcntl(sv[1], F_SETFL, flags | O_NONBLOCK);
     std::atomic<bool> stop{false};
     std::atomic<size_t> total_read{0};
     auto writer = std::thread([sv, &write_data, &stop] {
@@ -160,25 +164,28 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     pthread_setschedparam(writer.native_handle(), SCHED_FIFO, &sp_param);
     std::vector<char> read_buf(data_size);
     auto reader = std::thread([sv, &stop, &read_buf, &total_read] {
-      while (!stop.load()) {
+      while (true) {
         ssize_t n = read(sv[0], read_buf.data(), read_buf.size());
-        if (n <= 0) {
-          if (n < 0 && errno == EAGAIN) {
-            continue;
-          }
+        if (n > 0) {
+          total_read += n;
+          continue;
+        }
+        if (n == 0) {
           break;
         }
-        total_read += n;
+        if (errno != EAGAIN) {
+          break;
+        }
       }
-      close(sv[0]);
     });
     pthread_setschedparam(reader.native_handle(), SCHED_FIFO, &sp_param);
     std::this_thread::sleep_for(std::chrono::milliseconds(test_duration_ms));
     size_t bytes = total_read.load();
     stop.store(true);
     writer.join();
-    reader.join();
     close(sv[1]);
+    close(sv[0]);
+    reader.join();
     return bytes;
   })();
   if (sp_bytes == static_cast<size_t>(-1)) {
@@ -188,11 +195,11 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     };
   }
   size_t rs_bytes = ([&]() -> size_t {
-    auto socket0 = DuplexRingSocket::create(true, size);
+    auto socket0 = DuplexRingSocket::create(false, size);
     if (socket0 == nullptr) {
       return static_cast<size_t>(-1);
     }
-    auto socket1 = DuplexRingSocket::fromMemory(socket0->handle(), true, size);
+    auto socket1 = DuplexRingSocket::fromMemory(socket0->handle(), false, size);
     if (socket1 == nullptr) {
       return static_cast<size_t>(-1);
     }
@@ -219,15 +226,18 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     std::vector<char> read_buf(data_size);
     auto reader = std::thread([socket1, &stop, &read_buf, &total_read] {
       socket1->get(0)->set_writable(false);
-      while (!stop.load()) {
+      while (true) {
         ssize_t n = socket1->get(0)->read(read_buf.data(), read_buf.size());
-        if (n <= 0) {
-          if (n < 0 && errno == EAGAIN) {
-            continue;
-          }
+        if (n > 0) {
+          total_read += n;
+          continue;
+        }
+        if (n == 0) {
           break;
         }
-        total_read += n;
+        if (errno != EAGAIN) {
+          break;
+        }
       }
     });
     pthread_setschedparam(reader.native_handle(), SCHED_FIFO, &sp_param);
@@ -235,9 +245,9 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     size_t bytes = total_read.load();
     stop.store(true);
     writer.join();
-    reader.join();
     socket0->close();
     socket1->close();
+    reader.join();
     return bytes;
   })();
   if (rs_bytes == static_cast<size_t>(-1)) {
@@ -246,9 +256,9 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
       std::optional<std::string>{"duplexring failed"}
     };
   }
-  auto to_human = [](size_t bytes, int duration_ms) -> const char* {
-    static char buf[64];
+  auto to_human = [](size_t bytes, int duration_ms) -> std::string {
     double bps = (bytes * 1000.0) / duration_ms;
+    char buf[64];
     if (bps >= 1024 * 1024 * 1024) {
       snprintf(buf, sizeof(buf), "%.2f GB/s", bps / (1024.0 * 1024.0 * 1024.0));
     } else if (bps >= 1024 * 1024) {
@@ -258,15 +268,15 @@ test_DuplexRingSocket::run_speed_test(PacketSize size, size_t data_size) {
     } else {
       snprintf(buf, sizeof(buf), "%.2f B/s", bps);
     }
-    return buf;
+    return std::string(buf);
   };
   fprintf(
     stderr,
     "%s Packet (%zu bytes):\n  socketpair=%s\n  duplexring=%s\n",
     name,
     data_size,
-    to_human(sp_bytes, test_duration_ms),
-    to_human(rs_bytes, test_duration_ms)
+    to_human(sp_bytes, test_duration_ms).c_str(),
+    to_human(rs_bytes, test_duration_ms).c_str()
   );
 
   return {

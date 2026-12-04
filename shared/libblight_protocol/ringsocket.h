@@ -80,7 +80,6 @@ namespace BlightProtocol {
       bool blocking,
       PacketSize size
     );
-    explicit RingSocket(bool blocking, PacketSize size);
 
   private:
     bool blocking;
@@ -92,7 +91,7 @@ namespace BlightProtocol {
 
     bool is_full();
     size_t chunk_size();
-    std::pair<int, std::shared_ptr<void>> createBuffer();
+    static std::pair<int, std::shared_ptr<void>> createBuffer(PacketSize size);
     static std::shared_ptr<void>
     fromMemory(int fd, PacketSize size, off_t offset);
   };
