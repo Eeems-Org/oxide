@@ -14,10 +14,14 @@ TEMPLATE = app
 SOURCES += \
     main.cpp \
     test.c \
-    test_ringsocket.cpp
+    test_ringsocket.cpp \
+    test_duplexringbuffer.cpp \
+    test_duplexringsocket.cpp
 
 HEADERS += \
     test_ringsocket.h \
+    test_duplexringbuffer.h \
+    test_duplexringsocket.h \
     autotest.h \
     test.h
 

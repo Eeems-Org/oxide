@@ -1,8 +1,9 @@
 #pragma once
+#include <memory>
 
 #include "libblight_protocol_global.h"
+
 #include "ringbuffer.h"
-#include <memory>
 
 #ifdef __cplusplus
 namespace BlightProtocol {
@@ -50,7 +51,9 @@ namespace BlightProtocol {
     static std::shared_ptr<RingSocket>
     create(bool blocking = true, PacketSize size = PacketSize::Small);
     static std::shared_ptr<RingSocket>
-    open(int fd, bool blocking = true, PacketSize size = PacketSize::Small);
+    open(int fd, bool blocking, PacketSize size, off_t offset = 0);
+    static std::shared_ptr<RingSocket>
+    open(int fd, std::shared_ptr<void>, bool blocking, PacketSize size);
     static std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
     create_pair(bool blocking = true, PacketSize size = PacketSize::Small);
 
@@ -70,7 +73,7 @@ namespace BlightProtocol {
     void set_writable(bool writable);
 
   protected:
-    explicit RingSocket(int fd, bool blocking, PacketSize size);
+    explicit RingSocket(int fd, bool blocking, PacketSize size, off_t offset);
     explicit RingSocket(
       int fd,
       std::shared_ptr<void> buffer,
@@ -88,20 +91,54 @@ namespace BlightProtocol {
     Packet<4096> unread{};
 
     bool is_full();
-    inline size_t chunk_size() {
-      switch (size) {
-        case Small:
-          return Packet<256>::MAX_DATA;
-        case Medium:
-          return Packet<1024>::MAX_DATA;
-        case Large:
-          return Packet<4096>::MAX_DATA;
-        default:
-          return -1;
-      }
-    }
-    inline std::pair<int, std::shared_ptr<void>> createBuffer();
-    static std::shared_ptr<void> fromMemory(int fd, PacketSize size);
+    size_t chunk_size();
+    std::pair<int, std::shared_ptr<void>> createBuffer();
+    static std::shared_ptr<void>
+    fromMemory(int fd, PacketSize size, off_t offset);
+  };
+
+  class DuplexRingSocket {
+  public:
+    static std::shared_ptr<DuplexRingSocket>
+    fromMemory(int fd, bool blocking, PacketSize size);
+    static std::shared_ptr<DuplexRingSocket>
+    create(bool blocking = true, PacketSize size = PacketSize::Small);
+
+    ~DuplexRingSocket();
+    DuplexRingSocket(const DuplexRingSocket&) = delete;
+    DuplexRingSocket& operator=(const DuplexRingSocket&) = delete;
+    DuplexRingSocket(DuplexRingSocket&&) = delete;
+    DuplexRingSocket& operator=(DuplexRingSocket&&) = delete;
+
+    std::shared_ptr<RingSocket> operator[](size_t index);
+    const std::shared_ptr<RingSocket> operator[](size_t index) const;
+    std::shared_ptr<RingSocket> get(int index) const;
+    int close();
+    int handle();
+
+  protected:
+    explicit DuplexRingSocket(int fd, bool blocking, PacketSize size);
+    explicit DuplexRingSocket(
+      int fd,
+      std::shared_ptr<void> buffer,
+      bool blocking,
+      PacketSize size
+    );
+    explicit DuplexRingSocket(
+      std::pair<int, std::shared_ptr<void>> data,
+      bool blocking,
+      PacketSize size
+    );
+    explicit DuplexRingSocket(bool blocking, PacketSize size);
+
+  private:
+    PacketSize size;
+    std::shared_ptr<void> buffer;
+    std::shared_ptr<RingSocket> socket0;
+    std::shared_ptr<RingSocket> socket1;
+    int fd;
+
+    std::shared_ptr<void> getBuffer(int index) const;
   };
 }
 #endif

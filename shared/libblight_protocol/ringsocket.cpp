@@ -2,25 +2,33 @@
 #include "ringbuffer.h"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <unistd.h>
 
 namespace BlightProtocol {
+  using RingBufferSmall = RingBuffer<Packet<256>, 256>;
+  using RingBufferMedium = RingBuffer<Packet<1024>, 64>;
+  using RingBufferLarge = RingBuffer<Packet<4096>, 16>;
+  using DuplexRingBufferSmall = DuplexRingBuffer<Packet<256>, 256>;
+  using DuplexRingBufferMedium = DuplexRingBuffer<Packet<1024>, 64>;
+  using DuplexRingBufferLarge = DuplexRingBuffer<Packet<4096>, 16>;
 
-  inline std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer() {
+  std::pair<int, std::shared_ptr<void>> RingSocket::createBuffer() {
     switch (size) {
       case Small: {
-        auto [fd, buffer] = RingBuffer<Packet<256>, 256>::createSharedMemory();
-        return {fd, std::shared_ptr<RingBuffer<Packet<256>, 256>>(buffer)};
+        auto [fd, buffer] = RingBufferSmall::createSharedMemory();
+        return {fd, std::shared_ptr<RingBufferSmall>(buffer)};
       }
       case Medium: {
-        auto [fd, buffer] = RingBuffer<Packet<1024>, 64>::createSharedMemory();
-        return {fd, std::shared_ptr<RingBuffer<Packet<1024>, 64>>(buffer)};
+        auto [fd, buffer] = RingBufferMedium::createSharedMemory();
+        return {fd, std::shared_ptr<RingBufferMedium>(buffer)};
       }
       case Large: {
-        auto [fd, buffer] = RingBuffer<Packet<4096>, 16>::createSharedMemory();
-        return {fd, std::shared_ptr<RingBuffer<Packet<4096>, 16>>(buffer)};
+        auto [fd, buffer] = RingBufferLarge::createSharedMemory();
+        return {fd, std::shared_ptr<RingBufferLarge>(buffer)};
       }
       default:
         errno = EINVAL;
@@ -28,19 +36,20 @@ namespace BlightProtocol {
     }
   }
 
-  inline std::shared_ptr<void> RingSocket::fromMemory(int fd, PacketSize size) {
+  std::shared_ptr<void>
+  RingSocket::fromMemory(int fd, PacketSize size, off_t offset) {
     switch (size) {
       case Small:
-        return std::shared_ptr<RingBuffer<Packet<256>, 256>>(
-          RingBuffer<Packet<256>, 256>::fromSharedMemory(fd)
+        return std::shared_ptr<RingBufferSmall>(
+          RingBufferSmall::fromSharedMemory(fd, offset)
         );
       case Medium:
-        return std::shared_ptr<RingBuffer<Packet<1024>, 64>>(
-          RingBuffer<Packet<1024>, 64>::fromSharedMemory(fd)
+        return std::shared_ptr<RingBufferMedium>(
+          RingBufferMedium::fromSharedMemory(fd, offset)
         );
       case Large:
-        return std::shared_ptr<RingBuffer<Packet<4096>, 16>>(
-          RingBuffer<Packet<4096>, 16>::fromSharedMemory(fd)
+        return std::shared_ptr<RingBufferLarge>(
+          RingBufferLarge::fromSharedMemory(fd, offset)
         );
       default:
         errno = EINVAL;
@@ -48,10 +57,10 @@ namespace BlightProtocol {
     }
   }
 
-  RingSocket::RingSocket(int fd, bool blocking, PacketSize size)
+  RingSocket::RingSocket(int fd, bool blocking, PacketSize size, off_t offset)
     : RingSocket(
         fd,
-        std::shared_ptr<void>(fromMemory(fd, size)),
+        std::shared_ptr<void>(fromMemory(fd, size, offset)),
         blocking,
         size
       ) {}
@@ -64,7 +73,7 @@ namespace BlightProtocol {
   )
     : blocking{blocking}
     , writable{false}
-    , fd{fd}
+    , fd{dup(fd)}
     , buffer{std::move(buffer)}
     , size{size} {}
 
@@ -92,12 +101,23 @@ namespace BlightProtocol {
   }
 
   std::shared_ptr<RingSocket>
-  RingSocket::open(int fd, bool blocking, PacketSize size) {
-    auto buffer = fromMemory(fd, size);
+  RingSocket::open(int fd, bool blocking, PacketSize size, off_t offset) {
+    auto buffer = fromMemory(fd, size, offset);
     return buffer != nullptr ? std::shared_ptr<RingSocket>(
                                  new RingSocket(fd, buffer, blocking, size)
                                )
                              : nullptr;
+  }
+
+  std::shared_ptr<RingSocket> RingSocket::open(
+    int fd,
+    std::shared_ptr<void> buffer,
+    bool blocking,
+    PacketSize size
+  ) {
+    return std::shared_ptr<RingSocket>(
+      new RingSocket(fd, buffer, blocking, size)
+    );
   }
 
   std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
@@ -106,18 +126,10 @@ namespace BlightProtocol {
     if (socket0 == nullptr) {
       return {nullptr, nullptr};
     }
-    auto fd = dup(socket0->handle());
-    if (fd < 0) {
-      auto _errno = errno;
-      socket0.reset();
-      errno = _errno;
-      return {nullptr, nullptr};
-    }
-    auto socket1 = open(fd, blocking, size);
+    auto socket1 = open(socket0->handle(), blocking, size);
     if (socket1 == nullptr) {
       auto _errno = errno;
       socket0.reset();
-      ::close(fd);
       errno = _errno;
       return {nullptr, nullptr};
     }
@@ -299,20 +311,17 @@ namespace BlightProtocol {
       switch (size) {
         case Small: {
           Packet<256> packet{};
-          reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
-            ->insert(packet);
+          reinterpret_cast<RingBufferSmall*>(buffer.get())->insert(packet);
           break;
         }
         case Medium: {
           Packet<1024> packet{};
-          reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
-            ->insert(packet);
+          reinterpret_cast<RingBufferMedium*>(buffer.get())->insert(packet);
           break;
         }
         case Large: {
           Packet<4096> packet{};
-          reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
-            ->insert(packet);
+          reinterpret_cast<RingBufferLarge*>(buffer.get())->insert(packet);
           break;
         }
         default:
@@ -351,21 +360,216 @@ namespace BlightProtocol {
     }
     switch (size) {
       case Small:
-        return reinterpret_cast<RingBuffer<Packet<256>, 256>*>(buffer.get())
-          ->full();
+        return reinterpret_cast<RingBufferSmall*>(buffer.get())->full();
       case Medium:
-        return reinterpret_cast<RingBuffer<Packet<1024>, 64>*>(buffer.get())
-          ->full();
+        return reinterpret_cast<RingBufferMedium*>(buffer.get())->full();
       case Large:
-        return reinterpret_cast<RingBuffer<Packet<4096>, 16>*>(buffer.get())
-          ->full();
+        return reinterpret_cast<RingBufferLarge*>(buffer.get())->full();
       default:
         return true;
     }
   }
 
+  size_t RingSocket::chunk_size() {
+    switch (size) {
+      case Small:
+        return Packet<256>::MAX_DATA;
+      case Medium:
+        return Packet<1024>::MAX_DATA;
+      case Large:
+        return Packet<4096>::MAX_DATA;
+      default:
+        return -1;
+    }
+  }
+
+  std::shared_ptr<DuplexRingSocket>
+  DuplexRingSocket::fromMemory(int fd, bool blocking, PacketSize size) {
+    return std::shared_ptr<DuplexRingSocket>(
+      new DuplexRingSocket(fd, blocking, size)
+    );
+  }
+
+  std::shared_ptr<DuplexRingSocket>
+  DuplexRingSocket::create(bool blocking, PacketSize size) {
+    return std::shared_ptr<DuplexRingSocket>(
+      new DuplexRingSocket(blocking, size)
+    );
+  }
+
+  std::shared_ptr<void> DuplexRingSocket::getBuffer(int index) const {
+    switch (size) {
+      case Small:
+        return std::shared_ptr<void>(
+          &reinterpret_cast<DuplexRingBufferSmall*>(buffer.get())->get(index)
+        );
+      case Medium:
+        return std::shared_ptr<void>(
+          &reinterpret_cast<DuplexRingBufferMedium*>(buffer.get())->get(index)
+        );
+      case Large:
+        return std::shared_ptr<void>(
+          &reinterpret_cast<DuplexRingBufferLarge*>(buffer.get())->get(index)
+        );
+      default:
+        throw std::out_of_range("Invalid PacketSize");
+    }
+  }
+
+  DuplexRingSocket::DuplexRingSocket(int fd, bool blocking, PacketSize size)
+    : DuplexRingSocket(
+        fd,
+        ([size, fd]() {
+          switch (size) {
+            case Small:
+              return std::shared_ptr<void>(
+                DuplexRingBufferSmall::fromSharedMemory(fd)
+              );
+            case Medium:
+              return std::shared_ptr<void>(
+                DuplexRingBufferMedium::fromSharedMemory(fd)
+              );
+            case Large:
+              return std::shared_ptr<void>(
+                DuplexRingBufferLarge::fromSharedMemory(fd)
+              );
+            default:
+              throw std::out_of_range("Invalid PacketSize");
+          }
+        })(),
+        blocking,
+        size
+      ) {}
+
+  DuplexRingSocket::DuplexRingSocket(
+    int fd,
+    std::shared_ptr<void> buffer,
+    bool blocking,
+    PacketSize size
+  )
+    : size{size}
+    , buffer{buffer} {
+    socket0 = RingSocket::open(fd, getBuffer(0), blocking, size);
+    if (socket0 == nullptr) {
+      throw std::runtime_error(strerror(errno));
+    }
+    socket1 = RingSocket::open(fd, getBuffer(1), blocking, size);
+    if (socket1 == nullptr) {
+      throw std::runtime_error(strerror(errno));
+    }
+    this->fd = fd;
+  }
+
+  DuplexRingSocket::DuplexRingSocket(bool blocking, PacketSize size)
+    : DuplexRingSocket(
+        ([size]() {
+          auto [fd, buffer] = ([size]() {
+            switch (size) {
+              case Small:
+                return std::pair<int, std::shared_ptr<void>>(
+                  DuplexRingBufferSmall::createSharedMemory()
+                );
+              case Medium:
+                return std::pair<int, std::shared_ptr<void>>(
+                  DuplexRingBufferMedium::createSharedMemory()
+                );
+              case Large:
+                return std::pair<int, std::shared_ptr<void>>(
+                  DuplexRingBufferLarge::createSharedMemory()
+                );
+              default:
+                throw std::out_of_range("Invalid PacketSize");
+            }
+          })();
+          if (fd < 0) {
+            throw std::runtime_error(strerror(errno));
+          }
+          return std::pair{fd, buffer};
+        })(),
+        blocking,
+        size
+      ) {}
+
+  DuplexRingSocket::DuplexRingSocket(
+    std::pair<int, std::shared_ptr<void>> data,
+    bool blocking,
+    PacketSize size
+  )
+    : DuplexRingSocket(data.first, data.second, blocking, size) {}
+
+  DuplexRingSocket::~DuplexRingSocket() {
+    auto _errno = errno;
+    close();
+    errno = _errno;
+  }
+
+  int DuplexRingSocket::handle() {
+    if (fd >= 0) {
+      return fd;
+    }
+    if (socket0 != nullptr && socket0->handle() >= 0) {
+      return socket0->handle();
+    }
+    if (socket1 != nullptr && socket1->handle() >= 0) {
+      return socket1->handle();
+    }
+    return -1;
+  }
+
+  int DuplexRingSocket::close() {
+    if (
+      socket0 == nullptr && socket1 == nullptr && buffer == nullptr && fd < 0
+    ) {
+      errno = EBADF;
+      return -1;
+    }
+    if (socket0 != nullptr) {
+      int res = socket0->close();
+      if (res != 0 && errno != EBADF) {
+        return res;
+      }
+      socket0 = nullptr;
+    }
+    if (socket1 != nullptr) {
+      int res = socket1->close();
+      if (res != 0 && errno != EBADF) {
+        return res;
+      }
+      socket1 = nullptr;
+    }
+    if (buffer != nullptr) {
+      buffer = nullptr;
+    }
+    if (fd < 0) {
+      return 0;
+    }
+    ::close(fd);
+    fd = -1;
+    return 0;
+  }
+
+  std::shared_ptr<RingSocket> DuplexRingSocket::get(int index) const {
+    switch (index) {
+      case 0:
+        return socket0;
+      case 1:
+        return socket1;
+      default:
+        throw std::out_of_range("DuplexRingSocket index out of range");
+    }
+  }
+
+  std::shared_ptr<RingSocket> DuplexRingSocket::operator[](size_t index) {
+    return get(index);
+  }
+
+  const std::shared_ptr<RingSocket> DuplexRingSocket::operator[](
+    size_t index
+  ) const {
+    return const_cast<DuplexRingSocket*>(this)->operator[](index);
+  }
+
   template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<256>, 256>;
   template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<1024>, 64>;
   template class LIBBLIGHT_PROTOCOL_EXPORT RingBuffer<Packet<4096>, 16>;
-
 }

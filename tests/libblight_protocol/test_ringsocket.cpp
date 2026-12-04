@@ -516,3 +516,5 @@ test_RingSocket::run_speed_test(PacketSize size, size_t data_size) {
 }
 
 #undef VERIFY_RETURN
+
+DECLARE_TEST(test_RingSocket)

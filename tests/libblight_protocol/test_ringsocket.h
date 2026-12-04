@@ -1,13 +1,12 @@
 #pragma once
-#include "autotest.h"
-
-#include <libblight_protocol/ringsocket.h>
-
 #include <optional>
-#include <pthread.h>
 #include <sched.h>
 #include <string>
 #include <utility>
+
+#include "autotest.h"
+
+#include <libblight_protocol/ringsocket.h>
 
 using namespace BlightProtocol;
 

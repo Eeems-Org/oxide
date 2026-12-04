@@ -1,15 +1,19 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <linux/input.h>
 #include <new>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 #include "libblight_protocol_global.h"
+
 #ifdef __cplusplus
 
 namespace BlightProtocol {
@@ -52,14 +56,6 @@ namespace BlightProtocol {
     futex_wait(AtomicWord& word, uint32_t expected, int timeout = 0) noexcept;
     static void futex_wake(AtomicWord& word) noexcept;
 
-    static int createSharedMemoryInstance(
-      size_t size,
-      const char* name,
-      void** instancePtr
-    );
-    static void* mapSharedMemoryInstance(int fd, size_t size);
-    static void unmapSharedMemoryInstance(void* mem, size_t size);
-
     bool full(uint32_t size);
     bool wait_for_space(uint32_t size, int timeout = 0);
     uint32_t reserveHead(uint32_t size);
@@ -70,12 +66,23 @@ namespace BlightProtocol {
     void releaseTail(uint32_t tailIndex);
 
   public:
-    bool empty();
-    bool overflowed();
-    size_t size();
+    bool empty() const;
+    bool overflowed() const;
+    size_t size() const;
     void interrupt() noexcept;
-    bool can_overflow();
+    bool can_overflow() const;
+
+    static int createSharedMemoryInstance(
+      size_t size,
+      const char* name,
+      void** instancePtr
+    );
+    static void* mapSharedMemoryInstance(int fd, size_t size, off_t offset = 0);
+    static void unmapSharedMemoryInstance(void* mem, size_t size);
   };
+
+  template<typename T, size_t Size>
+  class DuplexRingBuffer;
 
   template<typename T, size_t Size>
   class RingBuffer : public RingBufferBase {
@@ -86,9 +93,11 @@ namespace BlightProtocol {
     static constexpr size_t MASK = Size - 1;
 
   private:
-    RingBuffer(bool allow_overflow = false) noexcept
+    RingBuffer(bool allow_overflow) noexcept
       : RingBufferBase{allow_overflow}
       , values{} {}
+
+    friend class DuplexRingBuffer<T, Size>;
 
     RingBuffer(const RingBuffer&) = delete;
     RingBuffer& operator=(const RingBuffer&) = delete;
@@ -157,14 +166,90 @@ namespace BlightProtocol {
       return {fd, new (mem) RingBuffer<T, Size>(allow_overflow)};
     }
 
-    static RingBuffer<T, Size>* fromSharedMemory(int fd) {
+    static RingBuffer<T, Size>* fromSharedMemory(int fd, off_t offset = 0) {
       return static_cast<RingBuffer<T, Size>*>(
-        mapSharedMemoryInstance(fd, sizeof(RingBuffer<T, Size>))
+        mapSharedMemoryInstance(fd, sizeof(RingBuffer<T, Size>), offset)
       );
     }
 
   private:
     std::array<T, Size> values;
+  };
+
+  template<typename T, size_t Size>
+  class DuplexRingBuffer {
+    static_assert(
+      (Size & (Size - 1)) == 0,
+      "DuplexRingBuffer size must be a power of 2 for lock-free operation"
+    );
+
+  private:
+    DuplexRingBuffer(bool allow_overflow) noexcept
+      : buffer0{allow_overflow}
+      , buffer1{allow_overflow} {}
+
+    DuplexRingBuffer(const DuplexRingBuffer&) = delete;
+    DuplexRingBuffer& operator=(const DuplexRingBuffer&) = delete;
+    DuplexRingBuffer(DuplexRingBuffer&&) = delete;
+    DuplexRingBuffer& operator=(DuplexRingBuffer&&) = delete;
+
+  public:
+    static void operator delete(void* ptr) noexcept {
+      if (ptr == nullptr) {
+        return;
+      }
+      RingBufferBase::unmapSharedMemoryInstance(
+        ptr, sizeof(DuplexRingBuffer<T, Size>)
+      );
+    }
+
+    RingBuffer<T, Size>& get(size_t index) {
+      switch (index) {
+        case 0:
+          return buffer0;
+        case 1:
+          return buffer1;
+        default:
+          throw std::out_of_range("DuplexRingBuffer index out of range");
+      }
+    }
+
+    RingBuffer<T, Size>& operator[](size_t index) { return get(index); }
+
+    const RingBuffer<T, Size>& operator[](size_t index) const {
+      return const_cast<DuplexRingBuffer*>(this)->operator[](index);
+    }
+
+    RingBuffer<T, Size>& buffer(int index) const { return (*this)[index]; }
+
+    static DuplexRingBuffer<T, Size>* fromSharedMemory(int fd) {
+      return static_cast<DuplexRingBuffer<T, Size>*>(
+        RingBufferBase::mapSharedMemoryInstance(
+          fd, sizeof(DuplexRingBuffer<T, Size>)
+        )
+      );
+    }
+
+    static std::pair<int, DuplexRingBuffer<T, Size>*> createSharedMemory(
+      bool allow_overflow = false
+    ) {
+      char name[64];
+      std::snprintf(
+        name, sizeof(name), "DuplexRingBuffer<%zu,%zu>", sizeof(T), Size
+      );
+      void* mem;
+      int fd = RingBufferBase::createSharedMemoryInstance(
+        sizeof(DuplexRingBuffer<T, Size>), name, &mem
+      );
+      if (fd < 0) {
+        return {-1, nullptr};
+      }
+      return {fd, new (mem) DuplexRingBuffer<T, Size>(allow_overflow)};
+    }
+
+  private:
+    RingBuffer<T, Size> buffer0;
+    alignas(4096) RingBuffer<T, Size> buffer1;
   };
 
   constexpr size_t EVDEV_RING_BUFFER_SIZE = 64;

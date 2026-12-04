@@ -145,17 +145,17 @@ namespace BlightProtocol {
     futex_wake(tail);
   }
 
-  bool RingBufferBase::empty() {
+  bool RingBufferBase::empty() const {
     uint32_t h = head.load(std::memory_order_acquire);
     uint32_t t = tail.load(std::memory_order_relaxed);
     return h == t;
   }
 
-  bool RingBufferBase::overflowed() {
+  bool RingBufferBase::overflowed() const {
     return overflow.load(std::memory_order_acquire) != 0;
   }
 
-  size_t RingBufferBase::size() {
+  size_t RingBufferBase::size() const {
     uint32_t h = head.load(std::memory_order_acquire);
     uint32_t t = tail.load(std::memory_order_relaxed);
     return static_cast<size_t>(h - t);
@@ -189,9 +189,11 @@ namespace BlightProtocol {
     return fd;
   }
 
-  void* RingBufferBase::mapSharedMemoryInstance(int fd, size_t size) {
-    void* mem =
-      mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED_VALIDATE, fd, 0);
+  void*
+  RingBufferBase::mapSharedMemoryInstance(int fd, size_t size, off_t offset) {
+    void* mem = mmap(
+      nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED_VALIDATE, fd, offset
+    );
     if (mem == MAP_FAILED) {
       return nullptr;
     }
@@ -208,7 +210,7 @@ namespace BlightProtocol {
     futex_wake(head);
     futex_wake(tail);
   }
-  bool RingBufferBase::can_overflow() {
+  bool RingBufferBase::can_overflow() const {
     return allow_overflow;
   }
 
