@@ -47,7 +47,7 @@ namespace Oxide {
     if (fd < 0) {
       return;
     }
-    if (!flock(fd, F_ULOCK | LOCK_NB)) {
+    if (!flock(fd, LOCK_UN | LOCK_NB)) {
       remove(lockName);
     }
     close(fd);
