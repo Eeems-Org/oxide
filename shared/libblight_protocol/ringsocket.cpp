@@ -397,6 +397,7 @@ namespace BlightProtocol {
       return std::shared_ptr<DuplexRingSocket>(
         new DuplexRingSocket(_fd, blocking, size)
       );
+
     } catch (...) {
       ::close(_fd);
       throw;
@@ -463,7 +464,8 @@ namespace BlightProtocol {
     bool blocking,
     PacketSize size
   )
-    : size{size}
+    : fd{fd}
+    , size{size}
     , buffer{buffer} {
     if (buffer == nullptr) {
       throw std::runtime_error(strerror(errno));
@@ -476,10 +478,9 @@ namespace BlightProtocol {
     if (socket1 == nullptr) {
       throw std::runtime_error(strerror(errno));
     }
-    this->fd = fd;
   }
 
-  DuplexRingSocket::DuplexRingSocket(bool blocking, PacketSize size)
+  DuplexRingSocket::DuplexRingSocket(bool blocking, PacketSize size) try
     : DuplexRingSocket(
         ([size]() {
           auto [fd, buffer] = ([size]() {
@@ -507,7 +508,13 @@ namespace BlightProtocol {
         })(),
         blocking,
         size
-      ) {}
+      ) {
+  } catch (...) {
+    if (this->fd >= 0) {
+      ::close(this->fd);
+      throw;
+    }
+  }
 
   DuplexRingSocket::DuplexRingSocket(
     std::pair<int, std::shared_ptr<void>> data,
