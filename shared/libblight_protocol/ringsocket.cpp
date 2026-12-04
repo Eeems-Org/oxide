@@ -101,6 +101,7 @@ namespace BlightProtocol {
     }
     auto buffer = fromMemory(_fd, size, offset);
     if (buffer == nullptr) {
+      ::close(_fd);
       return nullptr;
     }
     return std::shared_ptr<RingSocket>(
@@ -392,9 +393,14 @@ namespace BlightProtocol {
     if (_fd < 0) {
       return nullptr;
     }
-    return std::shared_ptr<DuplexRingSocket>(
-      new DuplexRingSocket(_fd, blocking, size)
-    );
+    try {
+      return std::shared_ptr<DuplexRingSocket>(
+        new DuplexRingSocket(_fd, blocking, size)
+      );
+    } catch (...) {
+      ::close(_fd);
+      throw;
+    }
   }
 
   std::shared_ptr<DuplexRingSocket>
