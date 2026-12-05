@@ -49,4 +49,5 @@ public:
   }
 };
 
-#define DECLARE_TEST(className) static Test<className> t(#className);
+#define DECLARE_TEST(className)                                                \
+  static Test<className> t_##className(#className);

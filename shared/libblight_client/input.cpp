@@ -15,6 +15,7 @@
 #include <linux/input-event-codes.h>
 #include <linux/prctl.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <sys/eventfd.h>
@@ -621,8 +622,6 @@ namespace Input {
     std::vector<input_event> pending;
     auto& info = *devices.at(device);
     auto& inputBuffer = info.inputBuffer;
-    auto& ringBuffer = info.ringBuffer;
-    auto& eventFd = info.eventFd;
     auto& state = info.state;
     _DEBUG(
       "%s reading input buffer for event%d on fd %d",
@@ -876,6 +875,9 @@ namespace Input {
           device,
           std::strerror(errno)
         );
+        auto _errno = errno;
+        ::close(fd);
+        errno = _errno;
         return -1;
       }
       devices[device] = &info;
@@ -896,12 +898,23 @@ namespace Input {
     }
     auto& info = *devices.at(device);
     if (info.ringBuffer == nullptr) {
-      info.ringBuffer = std::make_shared<Blight::EvdevRingBuffer>(true);
+      auto [_fd, buffer] = Blight::EvdevRingBuffer::createSharedMemory(true);
+      if (buffer == nullptr) {
+        auto _errno = errno;
+        ::close(fd);
+        errno = _errno;
+        return -1;
+      }
+      close(_fd);
+      info.ringBuffer = std::shared_ptr<Blight::EvdevRingBuffer>(buffer);
     }
     if (info.eventFd == -1) {
       int eventFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC | EFD_SEMAPHORE);
       if (eventFd < 0) {
         _WARN("Failed to create eventfd: %s", std::strerror(errno));
+        auto _errno = errno;
+        ::close(fd);
+        errno = _errno;
         return -1;
       }
       info.eventFd = eventFd;

@@ -128,7 +128,7 @@ main(int argc, char* argv[]) {
 
   QObject::connect(&app, &QGuiApplication::aboutToQuit, [lock] {
     qDebug() << "Releasing lock " << lockPath;
-    Oxide::releaseLock(lock, lockPath);
+    Oxide::tryReleaseLock(lock);
   });
   QFile pidFile(pidPath);
   if (!pidFile.open(QFile::ReadWrite)) {
