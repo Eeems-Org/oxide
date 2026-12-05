@@ -406,24 +406,35 @@ namespace BlightProtocol {
 
   std::shared_ptr<DuplexRingSocket>
   DuplexRingSocket::create(bool blocking, PacketSize size) {
-    auto [fd, buffer] = ([size]() {
+    auto [fd, buffer] = ([size]() -> std::pair<int, std::shared_ptr<void>> {
+      int fd = -1;
+      void* buffer = nullptr;
+      size_t buffer_size = 0;
       switch (size) {
-        case Small:
-          return std::pair<int, std::shared_ptr<void>>(
-            DuplexRingBufferSmall::createSharedMemory()
-          );
-        case Medium:
-          return std::pair<int, std::shared_ptr<void>>(
-            DuplexRingBufferMedium::createSharedMemory()
-          );
-        case Large:
-          return std::pair<int, std::shared_ptr<void>>(
-            DuplexRingBufferLarge::createSharedMemory()
-          );
+        case Small: {
+          std::tie(fd, buffer) = DuplexRingBufferSmall::createSharedMemory();
+          buffer_size = sizeof(DuplexRingBufferSmall);
+          break;
+        }
+        case Medium: {
+          std::tie(fd, buffer) = DuplexRingBufferMedium::createSharedMemory();
+          buffer_size = sizeof(DuplexRingBufferMedium);
+          break;
+        }
+        case Large: {
+          std::tie(fd, buffer) = DuplexRingBufferLarge::createSharedMemory();
+          buffer_size = sizeof(DuplexRingBufferLarge);
+          break;
+        }
         default:
           errno = EINVAL;
-          return std::pair{-1, std::shared_ptr<void>{nullptr}};
+          return {-1, std::shared_ptr<void>{nullptr}};
       }
+      return {fd, std::shared_ptr<void>(buffer, [buffer_size](void* ptr) {
+                if (ptr != nullptr) {
+                  RingBufferBase::unmapSharedMemoryInstance(ptr, buffer_size);
+                }
+              })};
     })();
     if (fd < 0) {
       return nullptr;
@@ -464,22 +475,32 @@ namespace BlightProtocol {
     : DuplexRingSocket(
         fd,
         ([size, fd]() {
+          void* buffer = nullptr;
+          size_t buffer_size = 0;
           switch (size) {
             case Small:
-              return std::shared_ptr<void>(
-                DuplexRingBufferSmall::fromSharedMemory(fd)
-              );
+              buffer = DuplexRingBufferSmall::fromSharedMemory(fd);
+              buffer_size = sizeof(DuplexRingBufferSmall);
+              break;
             case Medium:
-              return std::shared_ptr<void>(
-                DuplexRingBufferMedium::fromSharedMemory(fd)
-              );
+              buffer = DuplexRingBufferMedium::fromSharedMemory(fd);
+              buffer_size = sizeof(DuplexRingBufferMedium);
+              break;
             case Large:
-              return std::shared_ptr<void>(
-                DuplexRingBufferLarge::fromSharedMemory(fd)
-              );
+              buffer = DuplexRingBufferLarge::fromSharedMemory(fd);
+              buffer_size = sizeof(DuplexRingBufferLarge);
+              break;
             default:
               throw std::out_of_range("Invalid PacketSize");
           }
+          if (buffer == nullptr) {
+            return std::shared_ptr<void>{nullptr};
+          }
+          return std::shared_ptr<void>(buffer, [buffer_size](void* ptr) {
+            if (ptr != nullptr) {
+              RingBufferBase::unmapSharedMemoryInstance(ptr, buffer_size);
+            }
+          });
         })(),
         blocking,
         size
