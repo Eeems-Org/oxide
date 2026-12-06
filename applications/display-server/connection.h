@@ -38,12 +38,10 @@ class ReadThread : public QThread {
 public:
   ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket);
 
-  void setEnabled(bool enabled);
   void stop();
-  bool enabled();
 
 signals:
-  void activated();
+  void message(Blight::message_ptr_t);
 
 protected:
   void run();
@@ -51,9 +49,6 @@ protected:
 private:
   std::shared_ptr<BlightProtocol::RingSocket> m_socket;
   std::atomic<bool> m_stop{false};
-  std::atomic<bool> m_enabled{true};
-  QMutex m_mutex;
-  QWaitCondition m_condition;
 };
 
 class Connection : public QObject {
@@ -104,7 +99,7 @@ public slots:
   void enablePing();
 
 private slots:
-  void readSocket();
+  void message(Blight::message_ptr_t message);
   void notResponding();
   void ping();
 

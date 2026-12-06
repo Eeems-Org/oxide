@@ -43,39 +43,92 @@ pidfd_open(pid_t pid, unsigned int flags) {
   return syscall(SYS_pidfd_open, pid, flags);
 }
 
+bool
+full_read(
+  std::shared_ptr<BlightProtocol::RingSocket>& socket,
+  Blight::data_t buffer,
+  size_t size
+) {
+  size_t total = 0;
+  while (total < size) {
+    int res = socket->read(buffer + total, size - total);
+    if (res == 0) {
+      // Socket closed
+      errno = EPIPE;
+      return false;
+    }
+    if (res > 0) {
+      total += res;
+      continue;
+    }
+    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
+      socket->poll(POLLIN, 0);
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 ReadThread::ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket)
   : m_socket{socket} {}
-
-void
-ReadThread::setEnabled(bool enabled) {
-  m_enabled = enabled;
-  if (enabled) {
-    m_condition.notify_all();
-  }
-}
 
 void
 ReadThread::stop() {
   m_stop = true;
   m_socket->interrupt();
-  m_condition.notify_all();
-}
-
-bool
-ReadThread::enabled() {
-  return m_enabled;
 }
 
 void
 ReadThread::run() {
   while (!m_stop) {
     m_socket->poll(POLLIN, 0);
-    if (!enabled()) {
-      QMutexLocker locker(&m_mutex);
-      m_condition.wait(&m_mutex);
-      continue;
+    if (m_stop) {
+      break;
     }
-    emit activated();
+    auto message = Blight::message_t::new_ptr();
+    if (message == nullptr) {
+      break;
+    }
+    if (!full_read(
+          m_socket,
+          reinterpret_cast<Blight::data_t>(&message->header),
+          sizeof(message->header)
+        )) {
+      O_DEBUG(strerror(errno));
+      break;
+    }
+    if (!blight_is_valid_header(message->header)) {
+      O_WARNING(
+        "Recieved invalid message from socket ackid="
+        << message->header.ackid << ", type=" << message->header.type
+        << ", size=" << message->header.size
+      );
+      break;
+    }
+    if (message->header.size) {
+      Blight::data_t data;
+      try {
+        data = new unsigned char[message->header.size];
+      } catch (std::bad_alloc&) {
+        O_WARNING(
+          "Not enough memory to recieve " << message->header.size << " bytes"
+        );
+        break;
+      }
+      m_socket->poll(POLLIN, 0);
+      if (!full_read(m_socket, data, message->header.size)) {
+        O_DEBUG(strerror(errno));
+        break;
+      }
+      message->data = Blight::shared_data_t(data);
+    }
+    if (
+      message == nullptr || message->header.type == Blight::MessageType::Invalid
+    ) {
+      break;
+    }
+    emit this->message(message);
   }
 }
 
@@ -102,7 +155,7 @@ Connection::Connection(pid_t pid, pid_t pgid)
     m_buffer->get(0)->set_writable(false);
     m_buffer->get(1)->set_writable(true);
     m_notifier = new ReadThread(m_buffer->get(0));
-    connect(m_notifier, &ReadThread::activated, this, &Connection::readSocket);
+    connect(m_notifier, &ReadThread::message, this, &Connection::message);
     m_notifier->start();
   }
 
@@ -293,7 +346,6 @@ Connection::close() {
   m_pingTimer.stop();
   m_notRespondingTimer.stop();
   if (m_notifier != nullptr) {
-    m_notifier->setEnabled(false);
     m_notifier->stop();
     m_notifier->wait();
   }
@@ -504,40 +556,12 @@ Connection::unset(const QString& flag) {
   flags.removeAll(flag);
 }
 
-bool
-full_read(
-  std::shared_ptr<BlightProtocol::RingSocket>& socket,
-  Blight::data_t buffer,
-  size_t size
-) {
-  size_t total = 0;
-  while (total < size) {
-    int res = socket->read(buffer + total, size - total);
-    if (res == 0) {
-      // Socket closed
-      errno = EPIPE;
-      return false;
-    }
-    if (res > 0) {
-      total += res;
-      continue;
-    }
-    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
-      socket->poll(POLLIN, 0);
-      continue;
-    }
-    return false;
-  }
-  return true;
-}
-
 void
-Connection::readSocket() {
+Connection::message(Blight::message_ptr_t message) {
   if (m_notifier == nullptr) {
     C_DEBUG("Connection already closed, discarding data");
     return;
   }
-  m_notifier->setEnabled(false);
 #ifdef ACK_DEBUG
   C_DEBUG("Data received");
 #endif
@@ -546,355 +570,307 @@ Connection::readSocket() {
     C_DEBUG("Connection already closed, discarding data");
     return;
   }
-  while (true) {
-    auto message = Blight::message_t::new_ptr();
-    if (message == nullptr) {
-      break;
-    }
-    auto socket = m_buffer->get(0);
-    if (!(socket->poll(POLLIN) & POLLIN)) {
-      C_DEBUG("No more data");
-      break;
-    }
-    if (!full_read(
-          socket,
-          reinterpret_cast<Blight::data_t>(&message->header),
-          sizeof(message->header)
-        )) {
-      C_DEBUG(strerror(errno));
-      break;
-    }
-    if (!blight_is_valid_header(message->header)) {
-      C_WARNING(
-        "Recieved invalid message from socket ackid="
-        << message->header.ackid << ", type=" << message->header.type
-        << ", size=" << message->header.size
-      );
-      break;
-    }
-    if (message->header.size) {
-      Blight::data_t data;
-      try {
-        data = new unsigned char[message->header.size];
-      } catch (std::bad_alloc&) {
-        C_WARNING(
-          "Not enough memory to recieve " << message->header.size << " bytes"
-        );
-        break;
-      }
-      socket->poll(POLLIN, 0);
-      if (!full_read(socket, data, message->header.size)) {
-        C_DEBUG(strerror(errno));
-        break;
-      }
-      message->data = Blight::shared_data_t(data);
-    }
-    if (
-      message == nullptr || message->header.type == Blight::MessageType::Invalid
-    ) {
-      break;
-    }
 #ifndef ACK_DEBUG
-    if (
-      message->header.type != Blight::MessageType::Ping &&
-      message->header.type != Blight::MessageType::Ack
-    ) {
+  if (
+    message->header.type != Blight::MessageType::Ping &&
+    message->header.type != Blight::MessageType::Ack
+  ) {
 #endif
+    C_DEBUG(
+      "Handling message:" << "type=" << message->header.type
+                          << ", ackid=" << message->header.ackid << ", size="
+                          << message->header.size << ", socket=" << fd
+    );
+#ifndef ACK_DEBUG
+  }
+#endif
+  switch (message->header.type) {
+    case Blight::MessageType::Repaint: {
+      auto repaint = Blight::repaint_t::from_message(message.get());
       C_DEBUG(
-        "Handling message:" << "type=" << message->header.type
-                            << ", ackid=" << message->header.ackid << ", size="
-                            << message->header.size << ", socket=" << fd
+        "Repaint requested:" << QString("%1 (%2,%3) %4x%5 %6 %7 %8 %9")
+                                  .arg(repaint.identifier)
+                                  .arg(repaint.x)
+                                  .arg(repaint.y)
+                                  .arg(repaint.width)
+                                  .arg(repaint.height)
+                                  .arg(repaint.waveform)
+                                  .arg(repaint.contenttype)
+                                  .arg(repaint.mode)
+                                  .arg(repaint.marker)
+                                  .toStdString()
+                                  .c_str()
       );
-#ifndef ACK_DEBUG
-    }
-#endif
-    bool do_ack = true;
-    switch (message->header.type) {
-      case Blight::MessageType::Repaint: {
-        auto repaint = Blight::repaint_t::from_message(message.get());
-        C_DEBUG(
-          "Repaint requested:" << QString("%1 (%2,%3) %4x%5 %6 %7 %8 %9")
-                                    .arg(repaint.identifier)
-                                    .arg(repaint.x)
-                                    .arg(repaint.y)
-                                    .arg(repaint.width)
-                                    .arg(repaint.height)
-                                    .arg(repaint.waveform)
-                                    .arg(repaint.contenttype)
-                                    .arg(repaint.mode)
-                                    .arg(repaint.marker)
-                                    .toStdString()
-                                    .c_str()
-        );
-        auto surface = getSurface(repaint.identifier);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << repaint.identifier);
-          break;
-        }
-        QRect rect(repaint.x, repaint.y, repaint.width, repaint.height);
+      auto surface = getSurface(repaint.identifier);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << repaint.identifier);
+        ack(message, 0, nullptr);
+        break;
+      }
+      QRect rect(repaint.x, repaint.y, repaint.width, repaint.height);
 #ifdef EPAPER
-        do_ack = false;
-        guiThread->enqueue(
-          surface,
-          rect,
-          repaint.waveform,
-          repaint.contenttype,
-          repaint.mode,
-          repaint.marker,
-          false,
-          [message, this] { ack(message, 0, nullptr); }
-        );
+      guiThread->enqueue(
+        surface,
+        rect,
+        repaint.waveform,
+        repaint.contenttype,
+        repaint.mode,
+        repaint.marker,
+        false,
+        [message, this] { ack(message, 0, nullptr); }
+      );
 #else
-        emit surface->update(rect);
-#endif
-        break;
-      }
-      case Blight::MessageType::Move: {
-        auto move = Blight::move_t::from_message(message.get());
-        C_DEBUG(
-          "Move requested:" << QString("%3 (%1,%2)")
-                                 .arg(move.x)
-                                 .arg(move.y)
-                                 .arg(move.identifier)
-                                 .toStdString()
-                                 .c_str()
-        );
-        auto surface = getSurface(move.identifier);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << move.identifier);
-          break;
-        }
-#ifdef EPAPER
-        auto rect = surface->geometry();
-        surface->move(move.x, move.y);
-        do_ack = false;
-        guiThread->enqueue(
-          surface,
-          surface->rawRect(),
-          Blight::WaveformMode::UI,
-          Blight::ContentType::Color,
-          Blight::UpdateMode::PartialUpdate,
-          message->header.ackid,
-          false,
-          nullptr
-        );
-        guiThread->enqueue(
-          nullptr,
-          rect,
-          Blight::WaveformMode::UI,
-          Blight::ContentType::Color,
-          Blight::UpdateMode::PartialUpdate,
-          message->header.ackid,
-          true,
-          [message, this] { ack(message, 0, nullptr); }
-        );
-#else
-        surface->move(move.x, move.y);
-#endif
-        break;
-      }
-      case Blight::MessageType::Info: {
-        auto identifier =
-          Blight::scalar_cast<Blight::surface_id_t>(message).value();
-        C_DEBUG("Info requested:" << identifier);
-        auto surface = getSurface(identifier);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << identifier);
-          break;
-        }
-        auto geometry = surface->rawGeometry();
-        try {
-          auto* data = new Blight::surface_info_t{
-            {.x = geometry.x(),
-             .y = geometry.y(),
-             .width = (unsigned int)geometry.width(),
-             .height = (unsigned int)geometry.height(),
-             .stride = surface->stride(),
-             .format = (Blight::Format)surface->format(),
-             .scale = surface->scale()}
-          };
-          do_ack = false;
-          ack(
-            message,
-            sizeof(Blight::surface_info_t),
-            reinterpret_cast<Blight::data_t>(data)
-          );
-          delete data;
-        } catch (const std::bad_alloc&) {
-          C_WARNING("Could not allocate surface_info_t, not enough memory");
-        }
-        break;
-      }
-      case Blight::MessageType::Delete: {
-        auto surfaceId =
-          Blight::scalar_cast<Blight::surface_id_t>(message).value();
-        C_DEBUG("Delete requested:" << surfaceId);
-        auto surface = getSurface(surfaceId);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << surfaceId);
-          break;
-        }
-        dbusInterface->removeSurface(surface->id());
-#ifdef EPAPER
-        guiThread->enqueue(
-          nullptr,
-          surface->geometry(),
-          Blight::WaveformMode::UI,
-          Blight::ContentType::Color,
-          Blight::UpdateMode::PartialUpdate,
-          message->header.ackid,
-          true
-        );
-#endif
-        break;
-      }
-      case Blight::MessageType::List: {
-        C_DEBUG("List requested");
-        std::vector<Blight::surface_id_t> list;
-        {
-          QReadLocker _locker(&surfacesLock);
-          for (auto& item : surfaces) {
-            if (item.second != nullptr) {
-              list.push_back(item.first);
-            }
-          }
-        }
-        unsigned int ack_size =
-          list.size() * sizeof(decltype(list)::value_type);
-        Blight::data_t ack_data = (Blight::data_t)malloc(ack_size);
-        memcpy(ack_data, list.data(), ack_size);
-        if (ack_size != 0 && ack_data == nullptr) {
-          C_WARNING("Could not allocate ack_data, not enough memory");
-          break;
-        }
-        do_ack = false;
-        ack(message, ack_size, ack_data);
-        free(ack_data);
-        break;
-      }
-      case Blight::MessageType::Raise: {
-        auto identifier =
-          Blight::scalar_cast<Blight::surface_id_t>(message).value();
-        C_DEBUG("Raise requested:" << identifier);
-        auto surface = getSurface(identifier);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << identifier);
-          break;
-        }
-        surface->setVisible(true);
-        surface->setZ(std::numeric_limits<int>::max());
-        dbusInterface->sortZ();
-#ifdef EPAPER
-        do_ack = false;
-        guiThread->enqueue(
-          surface,
-          surface->rawRect(),
-          Blight::WaveformMode::UI,
-          Blight::ContentType::Color,
-          Blight::UpdateMode::PartialUpdate,
-          message->header.ackid,
-          false,
-          [message, this] { ack(message, 0, nullptr); }
-        );
-#endif
-        break;
-      }
-      case Blight::MessageType::Lower: {
-        auto identifier =
-          Blight::scalar_cast<Blight::surface_id_t>(message).value();
-        C_DEBUG("Lower requested:" << identifier);
-        auto surface = getSurface(identifier);
-        if (surface == nullptr) {
-          C_WARNING("Could not find surface" << identifier);
-          break;
-        }
-        surface->setVisible(false);
-        dbusInterface->sortZ();
-#ifdef EPAPER
-        do_ack = false;
-        guiThread->enqueue(
-          nullptr,
-          surface->geometry(),
-          Blight::WaveformMode::UI,
-          Blight::ContentType::Color,
-          Blight::UpdateMode::PartialUpdate,
-          message->header.ackid,
-          true,
-          [message, this] { ack(message, 0, nullptr); }
-        );
-#else
-#endif
-        break;
-      }
-      case Blight::MessageType::Wait: {
-#ifdef EPAPER
-        C_DEBUG("Wait requested");
-#ifdef __arm__
-        if (
-          deviceSettings.getDeviceType() ==
-          Oxide::DeviceSettings::DeviceType::RM1
-        ) {
-          auto marker = Blight::scalar_cast<unsigned int>(message);
-          if (marker.has_value()) {
-            int fb = open("/dev/fb0", O_RDWR);
-            if (fb >= 0) {
-              mxcfb_update_marker_data data{marker.value(), 0};
-              if (::ioctl(fb, MXCFB_WAIT_FOR_UPDATE_COMPLETE, &data) == 0) {
-                ::close(fb);
-                break;
-              }
-            }
-          }
-        }
-#endif
-        EPFramebuffer::instance()->sync();
-#endif
-        break;
-      }
-      case Blight::MessageType::Focus: {
-        C_DEBUG("Focus requested");
-        dbusInterface->setFocus(dbusInterface->getConnection(this));
-        break;
-      }
-      case Blight::MessageType::GhostControl: {
-        C_DEBUG("GhostControl requested");
-#ifdef EPAPER
-        EPFramebuffer::instance()->ghostControl(
-          static_cast<EPFramebuffer::GhostControlMode>(
-            Blight::scalar_cast<Blight::GhostControlMode>(message).value()
-          )
-        );
-#endif
-        break;
-      }
-      case Blight::MessageType::Ping: {
-#ifdef ACK_DEBUG
-        O_DEBUG("Pong" << message->header.ackid);
-#endif
-        break;
-      }
-      case Blight::MessageType::Ack:
-        do_ack = false;
-        if (message->header.ackid == pingId) {
-#ifdef ACK_DEBUG
-          O_DEBUG("Pong recieved" << message->header.ackid);
-#endif
-          m_notRespondingTimer.stop();
-          m_pingTimer.stop();
-          m_pingTimer.start();
-          m_notRespondingTimer.start();
-          break;
-        }
-        C_WARNING("Unexpected ack from client" << message->header.ackid);
-        break;
-      default:
-        C_WARNING("Unexpected message type" << message->header.type);
-    }
-    if (do_ack) {
+      emit surface->update(rect);
       ack(message, 0, nullptr);
+#endif
+      break;
     }
-  };
-  m_notifier->setEnabled(true);
+    case Blight::MessageType::Move: {
+      auto move = Blight::move_t::from_message(message.get());
+      C_DEBUG(
+        "Move requested:" << QString("%3 (%1,%2)")
+                               .arg(move.x)
+                               .arg(move.y)
+                               .arg(move.identifier)
+                               .toStdString()
+                               .c_str()
+      );
+      auto surface = getSurface(move.identifier);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << move.identifier);
+        ack(message, 0, nullptr);
+        break;
+      }
+#ifdef EPAPER
+      auto rect = surface->geometry();
+      surface->move(move.x, move.y);
+      guiThread->enqueue(
+        surface,
+        surface->rawRect(),
+        Blight::WaveformMode::UI,
+        Blight::ContentType::Color,
+        Blight::UpdateMode::PartialUpdate,
+        message->header.ackid,
+        false,
+        nullptr
+      );
+      guiThread->enqueue(
+        nullptr,
+        rect,
+        Blight::WaveformMode::UI,
+        Blight::ContentType::Color,
+        Blight::UpdateMode::PartialUpdate,
+        message->header.ackid,
+        true,
+        [message, this] { ack(message, 0, nullptr); }
+      );
+#else
+      surface->move(move.x, move.y);
+      ack(message, 0, nullptr);
+#endif
+      break;
+    }
+    case Blight::MessageType::Info: {
+      auto identifier =
+        Blight::scalar_cast<Blight::surface_id_t>(message).value();
+      C_DEBUG("Info requested:" << identifier);
+      auto surface = getSurface(identifier);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << identifier);
+        ack(message, 0, nullptr);
+        break;
+      }
+      auto geometry = surface->rawGeometry();
+      try {
+        auto* data = new Blight::surface_info_t{
+          {.x = geometry.x(),
+           .y = geometry.y(),
+           .width = (unsigned int)geometry.width(),
+           .height = (unsigned int)geometry.height(),
+           .stride = surface->stride(),
+           .format = (Blight::Format)surface->format(),
+           .scale = surface->scale()}
+        };
+        ack(
+          message,
+          sizeof(Blight::surface_info_t),
+          reinterpret_cast<Blight::data_t>(data)
+        );
+        delete data;
+      } catch (const std::bad_alloc&) {
+        C_WARNING("Could not allocate surface_info_t, not enough memory");
+      }
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::Delete: {
+      auto surfaceId =
+        Blight::scalar_cast<Blight::surface_id_t>(message).value();
+      C_DEBUG("Delete requested:" << surfaceId);
+      auto surface = getSurface(surfaceId);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << surfaceId);
+        break;
+      }
+      dbusInterface->removeSurface(surface->id());
+#ifdef EPAPER
+      guiThread->enqueue(
+        nullptr,
+        surface->geometry(),
+        Blight::WaveformMode::UI,
+        Blight::ContentType::Color,
+        Blight::UpdateMode::PartialUpdate,
+        message->header.ackid,
+        true
+      );
+#endif
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::List: {
+      C_DEBUG("List requested");
+      std::vector<Blight::surface_id_t> list;
+      {
+        QReadLocker _locker(&surfacesLock);
+        for (auto& item : surfaces) {
+          if (item.second != nullptr) {
+            list.push_back(item.first);
+          }
+        }
+      }
+      unsigned int ack_size = list.size() * sizeof(decltype(list)::value_type);
+      Blight::data_t ack_data = (Blight::data_t)malloc(ack_size);
+      memcpy(ack_data, list.data(), ack_size);
+      if (ack_size != 0 && ack_data == nullptr) {
+        C_WARNING("Could not allocate ack_data, not enough memory");
+        break;
+      }
+      ack(message, ack_size, ack_data);
+      free(ack_data);
+      break;
+    }
+    case Blight::MessageType::Raise: {
+      auto identifier =
+        Blight::scalar_cast<Blight::surface_id_t>(message).value();
+      C_DEBUG("Raise requested:" << identifier);
+      auto surface = getSurface(identifier);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << identifier);
+        break;
+      }
+      surface->setVisible(true);
+      surface->setZ(std::numeric_limits<int>::max());
+      dbusInterface->sortZ();
+#ifdef EPAPER
+      guiThread->enqueue(
+        surface,
+        surface->rawRect(),
+        Blight::WaveformMode::UI,
+        Blight::ContentType::Color,
+        Blight::UpdateMode::PartialUpdate,
+        message->header.ackid,
+        false,
+        [message, this] { ack(message, 0, nullptr); }
+      );
+#else
+      ack(message, 0, nullptr);
+#endif
+      break;
+    }
+    case Blight::MessageType::Lower: {
+      auto identifier =
+        Blight::scalar_cast<Blight::surface_id_t>(message).value();
+      C_DEBUG("Lower requested:" << identifier);
+      auto surface = getSurface(identifier);
+      if (surface == nullptr) {
+        C_WARNING("Could not find surface" << identifier);
+        break;
+      }
+      surface->setVisible(false);
+      dbusInterface->sortZ();
+#ifdef EPAPER
+      guiThread->enqueue(
+        nullptr,
+        surface->geometry(),
+        Blight::WaveformMode::UI,
+        Blight::ContentType::Color,
+        Blight::UpdateMode::PartialUpdate,
+        message->header.ackid,
+        true,
+        [message, this] { ack(message, 0, nullptr); }
+      );
+#else
+      ack(message, 0, nullptr);
+#endif
+      break;
+    }
+    case Blight::MessageType::Wait: {
+#ifdef EPAPER
+      C_DEBUG("Wait requested");
+#ifdef __arm__
+      if (
+        deviceSettings.getDeviceType() == Oxide::DeviceSettings::DeviceType::RM1
+      ) {
+        auto marker = Blight::scalar_cast<unsigned int>(message);
+        if (marker.has_value()) {
+          int fb = open("/dev/fb0", O_RDWR);
+          if (fb >= 0) {
+            mxcfb_update_marker_data data{marker.value(), 0};
+            if (::ioctl(fb, MXCFB_WAIT_FOR_UPDATE_COMPLETE, &data) == 0) {
+              ::close(fb);
+              break;
+            }
+          }
+        }
+      }
+#endif
+      EPFramebuffer::instance()->sync();
+#endif
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::Focus: {
+      C_DEBUG("Focus requested");
+      dbusInterface->setFocus(dbusInterface->getConnection(this));
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::GhostControl: {
+      C_DEBUG("GhostControl requested");
+#ifdef EPAPER
+      EPFramebuffer::instance()->ghostControl(
+        static_cast<EPFramebuffer::GhostControlMode>(
+          Blight::scalar_cast<Blight::GhostControlMode>(message).value()
+        )
+      );
+#endif
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::Ping: {
+#ifdef ACK_DEBUG
+      O_DEBUG("Pong" << message->header.ackid);
+#endif
+      ack(message, 0, nullptr);
+      break;
+    }
+    case Blight::MessageType::Ack:
+      if (message->header.ackid == pingId) {
+#ifdef ACK_DEBUG
+        O_DEBUG("Pong recieved" << message->header.ackid);
+#endif
+        m_notRespondingTimer.stop();
+        m_pingTimer.stop();
+        m_pingTimer.start();
+        m_notRespondingTimer.start();
+        break;
+      }
+      C_WARNING("Unexpected ack from client" << message->header.ackid);
+      break;
+    default:
+      C_WARNING("Unexpected message type" << message->header.type);
+      ack(message, 0, nullptr);
+  }
 }
 
 void

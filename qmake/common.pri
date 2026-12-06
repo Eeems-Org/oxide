@@ -54,7 +54,7 @@ CONFIG(release, debug|release){
         QMAKE_LFLAGS += -flto
     }
 }
-
+QMAKE_CXXFLAGS += -Winvalid-pch
 !contains(DEFINES, DISABLE_PIC){
     QMAKE_CFLAGS += -fPIC
     QMAKE_CXXFLAGS += -fPIC
