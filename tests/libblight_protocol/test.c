@@ -102,8 +102,8 @@ test_blight_message_from_data() {
 }
 void
 test_blight_message_from_socket_rejects_zero_data() {
-  int sv[2];
-  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
 
   for (int type = Repaint; type <= GhostControl; type++) {
     if (type == Ack || type == Ping || type == List || type == Focus) {
@@ -114,17 +114,16 @@ test_blight_message_from_socket_rejects_zero_data() {
     hdr.type = type;
     hdr.ackid = 1;
     hdr.size = 0;
-    assert(send(sv[0], &hdr, sizeof(hdr), 0) == sizeof(hdr));
+    assert(test_ring_socket_write(fd, &hdr, sizeof(hdr)) == sizeof(hdr));
 
     blight_message_t* msg = NULL;
-    int res = blight_message_from_socket(sv[1], &msg);
+    int res = blight_message_from_socket(fd, &msg);
     assert(res < 0);
     assert(errno == EBADMSG);
     assert(msg == NULL);
   }
 
-  close(sv[0]);
-  close(sv[1]);
+  test_ring_socket_close(fd);
 }
 void
 test_blight_message_from_data_rejects_zero_data() {
@@ -325,8 +324,6 @@ test_blight_cast_to_surface_info_packet() {
   assert(packet->stride == 0);
   assert(packet->format == 0);
 }
-
-
 
 struct _test_blight_wait_for_read_thread_args {
   int fd;
@@ -694,7 +691,7 @@ test_c() {
   );
 
   if (fd > 0) {
-    close(fd);
+    blight_service_deref(fd);
   }
   if (buf != NULL) {
     blight_buffer_deref(buf);

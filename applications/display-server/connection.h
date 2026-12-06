@@ -2,6 +2,7 @@
 
 #include <libblight/connection.h>
 #include <libblight_protocol/ringbuffer.h>
+#include <libblight_protocol/ringsocket.h>
 #include <linux/input.h>
 
 #include <QFile>
@@ -13,6 +14,7 @@
 #include <QRect>
 #include <QSocketNotifier>
 #include <QString>
+#include <QThread>
 #include <QTimer>
 
 #include <map>
@@ -27,6 +29,27 @@ class Surface;
 struct DeviceInputBuffer {
   int fd;
   Blight::EvdevRingBuffer* buffer;
+};
+
+class ReadThread : public QThread {
+  Q_OBJECT
+
+public:
+  ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket);
+
+  void setEnabled(bool enabled);
+  bool enabled();
+
+signals:
+  void activated();
+
+protected:
+  void run();
+
+private:
+  std::shared_ptr<BlightProtocol::RingSocket> m_socket;
+  std::atomic<bool> m_stop{false};
+  std::atomic<bool> m_enabled{true};
 };
 
 class Connection : public QObject {
@@ -86,9 +109,8 @@ private:
   pid_t m_pgid;
   int m_pidFd;
   QFile m_process;
-  int m_clientFd;
-  int m_serverFd;
-  QSocketNotifier* m_notifier = nullptr;
+  std::shared_ptr<BlightProtocol::DuplexRingSocket> m_buffer;
+  ReadThread* m_notifier;
   QLocalSocket m_pidNotifier;
   QReadWriteLock surfacesLock;
   std::map<Blight::surface_id_t, std::shared_ptr<Surface>> surfaces;

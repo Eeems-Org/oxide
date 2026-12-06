@@ -140,6 +140,10 @@ namespace BlightProtocol {
       return {event};
     }
 
+    bool wait_for_insert(int timeout = 0) {
+      return waitForTail(timeout).has_value();
+    }
+
     bool wait_for_space(int timeout = 0) {
       return RingBufferBase::wait_for_space(Size, timeout);
     }

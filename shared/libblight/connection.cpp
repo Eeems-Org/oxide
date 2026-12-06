@@ -76,11 +76,30 @@ namespace Blight {
   }
 
   Connection::Connection(int fd)
-    : m_fd(fcntl(fd, F_DUPFD_CLOEXEC, 3))
+    : m_fd(([fd]() {
+      int dfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+      int flags = fcntl(dfd, F_GETFL);
+      if (flags >= 0) {
+        fcntl(dfd, F_SETFL, flags | O_NONBLOCK);
+      }
+      if (blight_service_attach(dfd) != 0) {
+        auto e = errno;
+        ::close(dfd);
+        errno = e;
+        return -1;
+      }
+      return dfd;
+    })())
     , stop_requested(false)
-    , thread(run, this) {
-    int flags = fcntl(m_fd, F_GETFD, NULL);
-    fcntl(m_fd, F_SETFL, flags | O_NONBLOCK);
+    , thread(run, this)
+    , socket{BlightProtocol::DuplexRingSocket::fromMemory(
+        m_fd,
+        true,
+        BlightProtocol::PacketSize::Small
+      )} {
+    if (socket != nullptr) {
+      socket->get(0)->set_writable(true);
+    }
   }
 
   Connection::~Connection() {
@@ -89,7 +108,7 @@ namespace Blight {
       thread.join();
     }
     m_inputBuffers.clear();
-    ::close(m_fd);
+    blight_service_deref(m_fd);
   }
 
   int Connection::handle() {
@@ -171,15 +190,15 @@ namespace Blight {
     };
     [[maybe_unused]] std::lock_guard locker(mutex);
     (void)locker;
-    if (!Blight::send_blocking(
-          m_fd, reinterpret_cast<data_t>(&header), sizeof(header_t)
-        )) {
+    if (socket->get(0)->write(&header, sizeof(header_t)) != sizeof(header_t)) {
       _WARN(
         "Failed to write connection message header: %s", std::strerror(errno)
       );
       return {};
     }
-    if (size && !Blight::send_blocking(m_fd, data, size)) {
+    if (
+      size && static_cast<size_t>(socket->get(0)->write(data, size)) != size
+    ) {
       _WARN(
         "Failed to write connection message data: %s", std::strerror(errno)
       );

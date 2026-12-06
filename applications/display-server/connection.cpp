@@ -2,11 +2,12 @@
 
 #include <algorithm>
 #include <assert.h>
+#include <cstdio>
+#include <cstring>
 #include <libblight/socket.h>
 #include <liboxide/debug.h>
 #include <liboxide/signalhandler.h>
 #include <memory>
-#include <mutex>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -15,8 +16,6 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
-#include <cstring>
-#include <utility>
 
 #include "dbusinterface.h"
 
@@ -24,6 +23,7 @@
 #include <fcntl.h>
 #include <liboxide/devicesettings.h>
 #include <mxcfb.h>
+#include <sys/poll.h>
 
 #include "guithread.h"
 #endif
@@ -37,9 +37,34 @@
 #define SYS_pidfd_open 434
 #endif
 
-static int
+int
 pidfd_open(pid_t pid, unsigned int flags) {
   return syscall(SYS_pidfd_open, pid, flags);
+}
+
+ReadThread::ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket)
+  : m_socket{socket} {}
+
+void
+ReadThread::setEnabled(bool enabled) {
+  m_enabled = enabled;
+}
+
+bool
+ReadThread::enabled() {
+  return m_enabled;
+}
+
+void
+ReadThread::run() {
+  while (!m_stop) {
+    m_socket->poll(POLLIN, 0);
+    if (!enabled()) {
+      yieldCurrentThread();
+      continue;
+    }
+    emit activated();
+  }
 }
 
 Connection::Connection(pid_t pid, pid_t pgid)
@@ -60,18 +85,15 @@ Connection::Connection(pid_t pid, pid_t pgid)
       m_pidFd, QLocalSocket::ConnectedState, QLocalSocket::ReadOnly
     );
   }
-  int fds[2];
-  if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fds) == -1) {
-    C_WARNING("Unable to open socket pair:" << strerror(errno));
-    fds[0] = fds[1] = -1;
-  }
-  m_clientFd = fds[0];
-  m_serverFd = fds[1];
-  if (m_serverFd > 0) {
-    m_notifier = new QSocketNotifier(m_serverFd, QSocketNotifier::Read, this);
-    connect(
-      m_notifier, &QSocketNotifier::activated, this, &Connection::readSocket
-    );
+  m_buffer = BlightProtocol::DuplexRingSocket::create(
+    true, BlightProtocol::PacketSize::Small
+  );
+  if (m_buffer != nullptr) {
+    m_buffer->get(0)->set_writable(false);
+    m_buffer->get(1)->set_writable(true);
+    m_notifier = new ReadThread(m_buffer->get(0));
+    connect(m_notifier, &ReadThread::activated, this, &Connection::readSocket);
+    m_notifier->start();
   }
 
   m_pingTimer.setParent(this);
@@ -115,8 +137,7 @@ Connection::~Connection() {
     }
   }
   m_inputBuffers.clear();
-  ::close(m_clientFd);
-  ::close(m_serverFd);
+  m_buffer->close();
   ::close(m_pidFd);
   C_INFO("Connection destroyed");
 }
@@ -138,7 +159,7 @@ Connection::pgid() const {
 
 int
 Connection::socketDescriptor() {
-  return m_clientFd;
+  return m_buffer != nullptr ? m_buffer->handle() : -1;
 }
 
 int
@@ -162,7 +183,7 @@ Connection::inputFd(unsigned short device) {
 
 bool
 Connection::isValid() {
-  return m_clientFd > 0 && m_serverFd > 0 && isRunning();
+  return socketDescriptor() >= 0 && isRunning();
 }
 
 bool
@@ -466,6 +487,36 @@ Connection::unset(const QString& flag) {
   flags.removeAll(flag);
 }
 
+bool
+full_read(
+  std::shared_ptr<BlightProtocol::RingSocket>& socket,
+  Blight::data_t buffer,
+  size_t size
+) {
+  if (!(socket->poll(POLLIN) & POLLIN)) {
+    errno = EAGAIN;
+    return false;
+  }
+  size_t total = 0;
+  while (total < size) {
+    int res = socket->read(buffer + total, size - total);
+    if (res == 0) {
+      // Socket closed
+      errno = EPIPE;
+      return false;
+    }
+    if (res > 0) {
+      total += res;
+      continue;
+    }
+    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 void
 Connection::readSocket() {
   if (m_notifier == nullptr) {
@@ -476,8 +527,33 @@ Connection::readSocket() {
 #ifdef ACK_DEBUG
   C_DEBUG("Data received");
 #endif
+  int fd = socketDescriptor();
+  if (fd < 0) {
+    C_DEBUG("Connection already closed, discarding data");
+    return;
+  }
   while (true) {
-    auto message = Blight::message_t::from_socket(m_serverFd);
+    auto message = Blight::message_t::new_ptr();
+    if (message == nullptr) {
+      break;
+    }
+    auto socket = m_buffer->get(0);
+    if (!full_read(
+          socket,
+          reinterpret_cast<Blight::data_t>(&message->header),
+          sizeof(message->header)
+        )) {
+      C_DEBUG(strerror(errno));
+      break;
+    }
+    if (message->header.size) {
+      Blight::data_t data;
+      if (!full_read(socket, data, message->header.size)) {
+        C_DEBUG(strerror(errno));
+        break;
+      }
+      message->data = Blight::shared_data_t(data);
+    }
     if (
       message == nullptr || message->header.type == Blight::MessageType::Invalid
     ) {
@@ -492,7 +568,7 @@ Connection::readSocket() {
       C_DEBUG(
         "Handling message:" << "type=" << message->header.type
                             << ", ackid=" << message->header.ackid << ", size="
-                            << message->header.size << ", socket=" << m_serverFd
+                            << message->header.size << ", socket=" << fd
       );
 #ifndef ACK_DEBUG
     }
@@ -833,20 +909,21 @@ Connection::ping() {
 
 bool
 Connection::send(Blight::header_t header, Blight::data_t data, ssize_t size) {
-  if (!Blight::send_blocking(
-        m_serverFd,
-        reinterpret_cast<Blight::data_t>(&header),
-        sizeof(Blight::header_t)
-      )) {
+  if (m_buffer == nullptr) {
+    return false;
+  }
+  auto socket = m_buffer->get(1);
+  if (
+    socket->write(
+      reinterpret_cast<Blight::data_t>(&header), sizeof(Blight::header_t)
+    ) != sizeof(Blight::header_t)
+  ) {
     C_WARNING("Failed to write message header:" << strerror(errno));
     return false;
   }
-  if (
-    data != nullptr && size && !Blight::send_blocking(m_serverFd, data, size)
-  ) {
+  if (data != nullptr && size && socket->write(data, size) != size) {
     C_WARNING("Failed to write message data:" << strerror(errno));
     return false;
   }
   return true;
 }
-#include "moc_connection.cpp"

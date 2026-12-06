@@ -68,6 +68,8 @@ namespace BlightProtocol {
 
     ssize_t write(const void* data, size_t count);
     ssize_t read(void* buf, size_t count);
+    int poll(int events);
+    int poll(int events, int timeout);
     int close();
     bool is_blocking();
     void set_blocking(bool blocking);

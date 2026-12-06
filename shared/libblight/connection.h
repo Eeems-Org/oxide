@@ -5,12 +5,14 @@
  */
 #pragma once
 #include <libblight_protocol.h>
+#include <libblight_protocol/ringsocket.h>
 #include <linux/input.h>
 
 #include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -307,6 +309,7 @@ namespace Blight {
     std::vector<std::function<void(surface_id_t)>> surfaceDeletedCallbacks;
     std::thread thread;
     std::mutex mutex;
+    std::shared_ptr<BlightProtocol::DuplexRingSocket> socket;
     static void run(Connection* connection);
   };
 } // namespace Blight

@@ -2,10 +2,12 @@
 #include "ringbuffer.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <sys/poll.h>
 #include <unistd.h>
 
 namespace BlightProtocol {
@@ -303,6 +305,137 @@ namespace BlightProtocol {
     return static_cast<ssize_t>(total_read);
   }
 #undef readBuffer
+
+  int RingSocket::poll(int events) {
+    if (handle() < 0) {
+      return POLLHUP;
+    }
+    int revents = 0;
+    switch (size) {
+      case Small: {
+        auto buffer = reinterpret_cast<RingBufferSmall*>(this->buffer.get());
+        if (events & POLLIN && !buffer->empty()) {
+          revents |= POLLIN;
+        }
+        if (events & POLLOUT && !buffer->full()) {
+          revents |= POLLOUT;
+        }
+        break;
+      }
+      case Medium: {
+        auto buffer = reinterpret_cast<RingBufferMedium*>(this->buffer.get());
+        if (events & POLLIN && !buffer->empty()) {
+          revents |= POLLIN;
+        }
+        if (events & POLLOUT && !buffer->full()) {
+          revents |= POLLOUT;
+        }
+        break;
+      }
+      case Large: {
+        auto buffer = reinterpret_cast<RingBufferLarge*>(this->buffer.get());
+        if (events & POLLIN && !buffer->empty()) {
+          revents |= POLLIN;
+        }
+        if (events & POLLOUT && !buffer->full()) {
+          revents |= POLLOUT;
+        }
+        break;
+      }
+      default:
+        revents |= POLLERR;
+        errno = EBADF;
+        return -1;
+    }
+    return revents;
+  }
+
+  int RingSocket::poll(int events, int timeout) {
+    if (handle() < 0) {
+      return POLLHUP;
+    }
+    switch (events) {
+      case POLLIN:
+        switch (size) {
+          case Small: {
+            reinterpret_cast<RingBufferSmall*>(buffer.get())
+              ->wait_for_insert(timeout);
+            break;
+          }
+          case Medium: {
+            reinterpret_cast<RingBufferMedium*>(buffer.get())
+              ->wait_for_insert(timeout);
+            break;
+          }
+          case Large: {
+            reinterpret_cast<RingBufferLarge*>(buffer.get())
+              ->wait_for_insert(timeout);
+            break;
+          }
+        }
+        return POLLIN;
+      case POLLOUT:
+        switch (size) {
+          case Small: {
+            reinterpret_cast<RingBufferSmall*>(buffer.get())
+              ->wait_for_space(timeout);
+            break;
+          }
+          case Medium: {
+            reinterpret_cast<RingBufferMedium*>(buffer.get())
+              ->wait_for_space(timeout);
+            break;
+          }
+          case Large: {
+            reinterpret_cast<RingBufferLarge*>(buffer.get())
+              ->wait_for_space(timeout);
+            break;
+          }
+        }
+        return POLLOUT;
+      default: {
+        int revents = 0;
+        if (timeout == 0) {
+          while (true) {
+            int revents = poll(events);
+            if (revents != 0) {
+              break;
+            }
+            struct timespec args{
+              .tv_sec = 0,
+              .tv_nsec = 10,
+            },
+              res;
+            nanosleep(&args, &res);
+          }
+          return revents;
+        }
+        int remaining = timeout;
+        auto start = std::chrono::steady_clock::now();
+        while (remaining > 0) {
+          revents = poll(events);
+          if (revents != 0) {
+            break;
+          }
+          remaining =
+            timeout - std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start
+                      )
+                        .count();
+          if (remaining <= 0) {
+            return revents;
+          }
+          struct timespec args{
+            .tv_sec = 0,
+            .tv_nsec = 10,
+          },
+            res;
+          nanosleep(&args, &res);
+        }
+        return revents;
+      }
+    }
+  }
 
   int RingSocket::close() {
     std::shared_ptr<void> buffer = std::move(this->buffer);

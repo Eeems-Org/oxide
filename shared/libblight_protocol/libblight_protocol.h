@@ -379,9 +379,28 @@ blight_service_available(blight_bus* bus);
  * \return The file descriptor for the socket connection
  * \sa blight_bus_connect_system
  * \sa blight_bus_connect_user
+ * \sa blight_service_deref
  */
 LIBBLIGHT_PROTOCOL_EXPORT int
 blight_service_open(blight_bus* bus);
+/*!
+ * \brief blight_service_attach Attach to an existing socket connection for the
+ * blight service
+ * \param bus The file descriptor for the socket connection
+ * \return 0 on success, negative errno on failure
+ * \sa blight_service_deref
+ */
+LIBBLIGHT_PROTOCOL_EXPORT int
+blight_service_attach(int fd);
+/*!
+ * \brief blight_service_deref Close a socket connection to the blight service
+ * \param fd The file descriptor for the socket connection
+ * \sa blight_service_open
+ * \sa blight_message_from_socket
+ * \sa blight_send_message
+ */
+LIBBLIGHT_PROTOCOL_EXPORT void
+blight_service_deref(int fd);
 /*!
  * \brief blight_service_input_open Open a shared memory input buffer
  * for a specific input device
