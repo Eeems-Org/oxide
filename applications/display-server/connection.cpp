@@ -49,12 +49,16 @@ ReadThread::ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket)
 void
 ReadThread::setEnabled(bool enabled) {
   m_enabled = enabled;
+  if (enabled) {
+    m_condition.notify_all();
+  }
 }
 
 void
 ReadThread::stop() {
   m_stop = true;
   m_socket->interrupt();
+  m_condition.notify_all();
 }
 
 bool
@@ -67,7 +71,8 @@ ReadThread::run() {
   while (!m_stop) {
     m_socket->poll(POLLIN, 0);
     if (!enabled()) {
-      yieldCurrentThread();
+      QMutexLocker locker(&m_mutex);
+      m_condition.wait(&m_mutex);
       continue;
     }
     emit activated();

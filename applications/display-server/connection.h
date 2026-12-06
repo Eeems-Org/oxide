@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QImage>
 #include <QList>
+#include <QMutex>
 #include <QObject>
 #include <QReadWriteLock>
 #include <QRect>
@@ -15,6 +16,7 @@
 #include <QString>
 #include <QThread>
 #include <QTimer>
+#include <QWaitCondition>
 
 #include <map>
 #include <memory>
@@ -50,6 +52,8 @@ private:
   std::shared_ptr<BlightProtocol::RingSocket> m_socket;
   std::atomic<bool> m_stop{false};
   std::atomic<bool> m_enabled{true};
+  QMutex m_mutex;
+  QWaitCondition m_condition;
 };
 
 class Connection : public QObject {
