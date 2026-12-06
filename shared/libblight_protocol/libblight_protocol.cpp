@@ -8,6 +8,7 @@
 #include <ios>
 #include <linux/socket.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <shared_mutex>
@@ -257,12 +258,17 @@ blight_service_attach(int fd) {
 }
 void
 blight_service_deref(int fd) {
-  std::unique_lock lock(socketsMutex);
-  UNUSED(lock);
-  if (sockets.contains(fd)) {
+  std::shared_ptr<DuplexRingSocket> socket;
+  {
+    std::unique_lock lock(socketsMutex);
+    UNUSED(lock);
+    if (!sockets.contains(fd)) {
+      return;
+    }
+    socket = std::move(sockets[fd]);
     sockets.erase(fd);
-    close(fd);
   }
+  close(fd);
 }
 blight_input_buffer_t*
 blight_service_input_open(blight_bus* bus, unsigned short device) {
@@ -374,13 +380,8 @@ bool
 full_read(
   std::shared_ptr<RingSocket>& socket,
   blight_data_t buffer,
-  size_t size,
-  bool blocking
+  size_t size
 ) {
-  if (!blocking && !(socket->poll(POLLIN) & POLLIN)) {
-    errno = EAGAIN;
-    return false;
-  }
   size_t total = 0;
   while (total < size) {
     int res = socket->read(buffer + total, size - total);
@@ -416,8 +417,9 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     socket->set_writable(false);
   }
   int flags = fcntl(fd, F_GETFL);
-  bool blocking = flags > 0 && !(flags & O_NONBLOCK);
-  if (!blocking && !(socket->poll(POLLIN) & POLLIN)) {
+  if (flags > 0 && !(flags & O_NONBLOCK)) {
+    socket->poll(POLLIN, 0);
+  } else if (!(socket->poll(POLLIN) & POLLIN)) {
     errno = EAGAIN;
     return -errno;
   }
@@ -437,11 +439,11 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     return -errno;
   }
   if (static_cast<ssize_t>(res) < static_cast<ssize_t>(sizeof(header))) {
+    socket->poll(POLLIN, 0);
     if (!full_read(
           socket,
           reinterpret_cast<blight_data_t>(&header) + res,
-          sizeof(header) - res,
-          blocking
+          sizeof(header) - res
         )) {
       _WARN(
         "Failed to read connection message header: %s socket=%d",
@@ -479,7 +481,8 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     errno = ENOMEM;
     return -errno;
   }
-  if (!full_read(socket, m->data, m->header.size, true)) {
+  socket->poll(POLLIN, 0);
+  if (!full_read(socket, m->data, m->header.size)) {
     _WARN(
       "Failed to read connection message data: %s "
       "socket=%d, "
@@ -555,13 +558,8 @@ bool
 full_write(
   std::shared_ptr<RingSocket>& socket,
   blight_data_t buffer,
-  size_t size,
-  bool blocking
+  size_t size
 ) {
-  if (!blocking && !(socket->poll(POLLOUT) & POLLOUT)) {
-    errno = EAGAIN;
-    return false;
-  }
   size_t total = 0;
   while (total < size) {
     int res = socket->write(buffer + total, size - total);
@@ -600,7 +598,6 @@ blight_send_message(
     socket->set_writable(true);
   }
   int flags = fcntl(fd, F_GETFL);
-  bool blocking = flags > 0 && !(flags & O_NONBLOCK);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
   {
@@ -619,12 +616,17 @@ blight_send_message(
     errno = EINVAL;
     return -errno;
   }
+  if (flags > 0 && !(flags & O_NONBLOCK)) {
+    socket->poll(POLLOUT, 0);
+  } else if (!(socket->poll(POLLOUT) & POLLOUT)) {
+    errno = EAGAIN;
+    return -errno;
+  }
   blight_header_t header{.type = type, .ackid = ackid, .size = size};
   if (!full_write(
         socket,
         reinterpret_cast<blight_data_t>(&header),
-        sizeof(blight_header_t),
-        blocking
+        sizeof(blight_header_t)
       )) {
     _WARN(
       "[blight_send_message] Failed to write connection message "
@@ -634,7 +636,8 @@ blight_send_message(
     );
     return -errno;
   }
-  if (size && !full_write(socket, data, size, true)) {
+  socket->poll(POLLOUT, 0);
+  if (size && !full_write(socket, data, size)) {
     _WARN(
       "[blight_send_message] Failed to write connection message "
       "data: %s",

@@ -9,6 +9,7 @@
 #include <liboxide/signalhandler.h>
 #include <memory>
 #include <signal.h>
+#include <sys/cdefs.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -126,8 +127,9 @@ Connection::~Connection() {
     surfaces.clear();
   }
   if (m_notifier != nullptr) {
-    m_notifier->deleteLater();
+    auto* notifier = m_notifier;
     m_notifier = nullptr;
+    delete notifier;
   }
   for (auto& [device, buf] : m_inputBuffers) {
     if (buf.buffer != nullptr) {
@@ -287,8 +289,9 @@ Connection::close() {
   m_pingTimer.stop();
   m_notRespondingTimer.stop();
   if (m_notifier != nullptr) {
-    m_notifier->stop();
     m_notifier->setEnabled(false);
+    m_notifier->stop();
+    m_notifier->wait();
   }
   QList<std::shared_ptr<Surface>> allSurfaces;
   {
