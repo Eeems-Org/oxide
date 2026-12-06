@@ -503,10 +503,6 @@ full_read(
   Blight::data_t buffer,
   size_t size
 ) {
-  if (!(socket->poll(POLLIN) & POLLIN)) {
-    errno = EAGAIN;
-    return false;
-  }
   size_t total = 0;
   while (total < size) {
     int res = socket->read(buffer + total, size - total);
@@ -549,6 +545,10 @@ Connection::readSocket() {
       break;
     }
     auto socket = m_buffer->get(0);
+    if (!(socket->poll(POLLIN) & POLLIN)) {
+      C_DEBUG("No more data");
+      break;
+    }
     if (!full_read(
           socket,
           reinterpret_cast<Blight::data_t>(&message->header),
@@ -563,7 +563,7 @@ Connection::readSocket() {
         << message->header.ackid << ", type=" << message->header.type
         << ", size=" << message->header.size
       );
-      return;
+      break;
     }
     if (message->header.size) {
       Blight::data_t data;
@@ -573,8 +573,9 @@ Connection::readSocket() {
         C_WARNING(
           "Not enough memory to recieve " << message->header.size << " bytes"
         );
-        return;
+        break;
       }
+      socket->poll(POLLIN, 0);
       if (!full_read(socket, data, message->header.size)) {
         C_DEBUG(strerror(errno));
         break;
