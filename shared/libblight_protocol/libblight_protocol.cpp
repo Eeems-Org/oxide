@@ -416,7 +416,12 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     socket = sockets[fd]->get(1);
     socket->set_writable(false);
   }
-  socket->poll(POLLIN, 0);
+  if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
+    socket->poll(POLLIN, 0);
+  } else if (socket->poll(POLLIN) & POLLIN) {
+    errno = EAGAIN;
+    return -errno;
+  }
   blight_header_t header;
   int res = socket->read(&header, sizeof(header));
   if (res <= 0) {
@@ -609,7 +614,12 @@ blight_send_message(
     errno = EINVAL;
     return -errno;
   }
-  socket->poll(POLLOUT, 0);
+  if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
+    socket->poll(POLLOUT, 0);
+  } else if (socket->poll(POLLOUT) & POLLOUT) {
+    errno = EAGAIN;
+    return -errno;
+  }
   blight_header_t header{.type = type, .ackid = ackid, .size = size};
   if (!full_write(
         socket,

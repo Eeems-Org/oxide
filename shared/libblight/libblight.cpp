@@ -171,7 +171,7 @@ namespace Blight {
         dfd,
         std::strerror(e)
       );
-      close(dfd);
+      ::close(dfd);
       errno = e;
       return nullptr;
     }

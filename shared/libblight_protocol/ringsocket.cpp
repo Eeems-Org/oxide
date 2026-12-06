@@ -499,6 +499,9 @@ namespace BlightProtocol {
   }
 
   void RingSocket::interrupt() {
+    if (buffer == nullptr) {
+      return;
+    }
     switch (size) {
       case Small:
         reinterpret_cast<RingBufferSmall*>(buffer.get())->interrupt();
