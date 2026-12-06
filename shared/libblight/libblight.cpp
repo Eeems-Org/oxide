@@ -115,6 +115,10 @@ namespace Blight {
     return dfd;
   }
 
+  void close(int fd) {
+    blight_service_deref(fd);
+  }
+
   std::shared_ptr<input_buffer_t> open_input(unsigned short device) {
     if (!exists()) {
       errno = EAGAIN;

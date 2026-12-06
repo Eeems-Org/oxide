@@ -48,6 +48,11 @@ namespace Blight {
    */
   LIBBLIGHT_EXPORT int open();
   /*!
+   * \brief Close the connection to the display server
+   * \sa Blight::open()
+   */
+  LIBBLIGHT_EXPORT void close(int fd);
+  /*!
    * \brief Open an input event device buffer
    * \param device Input event device number
    * \return Input event device buffer
