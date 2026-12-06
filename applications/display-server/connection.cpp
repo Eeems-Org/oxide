@@ -54,6 +54,7 @@ ReadThread::setEnabled(bool enabled) {
 void
 ReadThread::stop() {
   m_stop = true;
+  m_socket->interrupt();
 }
 
 bool
@@ -84,12 +85,10 @@ Connection::Connection(pid_t pid, pid_t pgid)
   if (m_pidFd < 0) {
     O_WARNING(std::strerror(errno));
   } else {
-    connect(
-      &m_pidNotifier, &QLocalSocket::disconnected, this, &Connection::close
-    );
-    m_pidNotifier.setSocketDescriptor(
-      m_pidFd, QLocalSocket::ConnectedState, QLocalSocket::ReadOnly
-    );
+    m_pidNotifier = new QSocketNotifier(m_pidFd, QSocketNotifier::Read, this);
+    connect(m_pidNotifier, &QSocketNotifier::activated, this, [this]() {
+      close();
+    });
   }
   m_buffer = BlightProtocol::DuplexRingSocket::create(
     true, BlightProtocol::PacketSize::Small

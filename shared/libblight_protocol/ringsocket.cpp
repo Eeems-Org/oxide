@@ -498,6 +498,22 @@ namespace BlightProtocol {
     this->writable = writable;
   }
 
+  void RingSocket::interrupt() {
+    switch (size) {
+      case Small:
+        reinterpret_cast<RingBufferSmall*>(buffer.get())->interrupt();
+        break;
+      case Medium:
+        reinterpret_cast<RingBufferMedium*>(buffer.get())->interrupt();
+        break;
+      case Large:
+        reinterpret_cast<RingBufferLarge*>(buffer.get())->interrupt();
+        break;
+      default:
+        break;
+    }
+  }
+
   bool RingSocket::is_full() {
     if (buffer == nullptr) {
       return true;

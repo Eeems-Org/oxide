@@ -416,13 +416,7 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     socket = sockets[fd]->get(1);
     socket->set_writable(false);
   }
-  int flags = fcntl(fd, F_GETFL);
-  if (flags > 0 && !(flags & O_NONBLOCK)) {
-    socket->poll(POLLIN, 0);
-  } else if (!(socket->poll(POLLIN) & POLLIN)) {
-    errno = EAGAIN;
-    return -errno;
-  }
+  socket->poll(POLLIN, 0);
   blight_header_t header;
   int res = socket->read(&header, sizeof(header));
   if (res <= 0) {
@@ -597,7 +591,6 @@ blight_send_message(
     socket = sockets[fd]->get(0);
     socket->set_writable(true);
   }
-  int flags = fcntl(fd, F_GETFL);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
   {
@@ -616,12 +609,7 @@ blight_send_message(
     errno = EINVAL;
     return -errno;
   }
-  if (flags > 0 && !(flags & O_NONBLOCK)) {
-    socket->poll(POLLOUT, 0);
-  } else if (!(socket->poll(POLLOUT) & POLLOUT)) {
-    errno = EAGAIN;
-    return -errno;
-  }
+  socket->poll(POLLOUT, 0);
   blight_header_t header{.type = type, .ackid = ackid, .size = size};
   if (!full_write(
         socket,
@@ -636,14 +624,16 @@ blight_send_message(
     );
     return -errno;
   }
-  socket->poll(POLLOUT, 0);
-  if (size && !full_write(socket, data, size)) {
-    _WARN(
-      "[blight_send_message] Failed to write connection message "
-      "data: %s",
-      std::strerror(errno)
-    );
-    return -errno;
+  if (size) {
+    socket->poll(POLLOUT, 0);
+    if (!full_write(socket, data, size)) {
+      _WARN(
+        "[blight_send_message] Failed to write connection message "
+        "data: %s",
+        std::strerror(errno)
+      );
+      return -errno;
+    }
   }
   if (timeout < 0 || !do_ack) {
     return 0;

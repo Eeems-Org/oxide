@@ -8,7 +8,6 @@
 #include <QFile>
 #include <QImage>
 #include <QList>
-#include <QLocalSocket>
 #include <QObject>
 #include <QReadWriteLock>
 #include <QRect>
@@ -111,8 +110,8 @@ private:
   int m_pidFd;
   QFile m_process;
   std::shared_ptr<BlightProtocol::DuplexRingSocket> m_buffer;
-  ReadThread* m_notifier;
-  QLocalSocket m_pidNotifier;
+  ReadThread* m_notifier = nullptr;
+  QSocketNotifier* m_pidNotifier;
   QReadWriteLock surfacesLock;
   std::map<Blight::surface_id_t, std::shared_ptr<Surface>> surfaces;
   std::map<unsigned short, DeviceInputBuffer> m_inputBuffers;

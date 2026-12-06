@@ -76,6 +76,7 @@ namespace BlightProtocol {
     int handle();
     bool is_writable();
     void set_writable(bool writable);
+    void interrupt();
 
   protected:
     explicit RingSocket(int fd, bool blocking, PacketSize size, off_t offset);
