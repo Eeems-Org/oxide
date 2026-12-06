@@ -537,10 +537,9 @@ namespace BlightProtocol {
       return std::shared_ptr<DuplexRingSocket>(
         new DuplexRingSocket(_fd, blocking, size)
       );
-
     } catch (...) {
       ::close(_fd);
-      throw;
+      return nullptr;
     }
   }
 
@@ -585,7 +584,7 @@ namespace BlightProtocol {
       );
     } catch (...) {
       ::close(fd);
-      throw;
+      return nullptr;
     }
   }
 

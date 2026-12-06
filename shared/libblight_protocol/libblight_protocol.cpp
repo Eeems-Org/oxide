@@ -495,7 +495,7 @@ blight_message_from_socket(int fd, blight_message_t** message) {
       m->header.type,
       (long int)m->header.size
     );
-    delete m;
+    blight_message_deref(m);
     return -errno;
   }
   *message = m;
