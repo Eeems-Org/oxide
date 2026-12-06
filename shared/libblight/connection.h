@@ -307,9 +307,9 @@ namespace Blight {
     std::atomic<bool> stop_requested;
     std::vector<std::function<void(int)>> disconnectCallbacks;
     std::vector<std::function<void(surface_id_t)>> surfaceDeletedCallbacks;
+    std::shared_ptr<BlightProtocol::DuplexRingSocket> socket;
     std::thread thread;
     std::mutex mutex;
-    std::shared_ptr<BlightProtocol::DuplexRingSocket> socket;
     static void run(Connection* connection);
   };
 } // namespace Blight

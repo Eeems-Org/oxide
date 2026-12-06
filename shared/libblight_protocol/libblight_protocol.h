@@ -767,6 +767,14 @@ blight_focus(int fd);
  */
 LIBBLIGHT_PROTOCOL_EXPORT int
 blight_ghost_control(int fd, BlightGhostControlMode mode);
+/*!
+ * \brief blight_is_valid_header Check if a header is valid
+ * \param header The header to check
+ * \return if the header is valid
+ * \sa blight_header_from_data
+ */
+bool
+blight_is_valid_header(const blight_header_t header);
 #ifdef __cplusplus
 }
 #undef blight_data_t

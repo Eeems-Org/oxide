@@ -8,6 +8,7 @@
 #include <ios>
 #include <linux/socket.h>
 #include <map>
+#include <mutex>
 #include <random>
 #include <shared_mutex>
 #include <sstream>
@@ -234,7 +235,7 @@ blight_service_open(blight_bus* bus) {
     return -errno;
   }
   {
-    std::shared_lock lock(socketsMutex);
+    std::unique_lock lock(socketsMutex);
     UNUSED(lock);
     sockets[dfd] = std::move(socket);
   }
@@ -242,7 +243,7 @@ blight_service_open(blight_bus* bus) {
 }
 int
 blight_service_attach(int fd) {
-  std::shared_lock lock(socketsMutex);
+  std::unique_lock lock(socketsMutex);
   UNUSED(lock);
   if (sockets.contains(fd)) {
     return 0;
@@ -256,10 +257,11 @@ blight_service_attach(int fd) {
 }
 void
 blight_service_deref(int fd) {
-  std::shared_lock lock(socketsMutex);
+  std::unique_lock lock(socketsMutex);
   UNUSED(lock);
   if (sockets.contains(fd)) {
     sockets.erase(fd);
+    close(fd);
   }
 }
 blight_input_buffer_t*
@@ -391,7 +393,8 @@ full_read(
       total += res;
       continue;
     }
-    if (total > 0 && blocking && (errno == EAGAIN || errno == EINTR)) {
+    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
+      socket->poll(POLLIN, 0);
       continue;
     }
     return false;
@@ -427,6 +430,9 @@ blight_message_from_socket(int fd, blight_message_t** message) {
         std::strerror(errno),
         fd
       );
+    }
+    if (res == 0) {
+      errno = EPIPE;
     }
     return -errno;
   }
@@ -469,10 +475,11 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     m->data = new unsigned char[m->header.size];
   } catch (std::bad_alloc&) {
     _WARN("Not enough memory to recieve %d bytes", m->header.size);
+    delete m;
     errno = ENOMEM;
-    return {};
+    return -errno;
   }
-  if (!full_read(socket, m->data, m->header.size, blocking)) {
+  if (!full_read(socket, m->data, m->header.size, true)) {
     _WARN(
       "Failed to read connection message data: %s "
       "socket=%d, "
@@ -557,9 +564,10 @@ full_write(
   }
   size_t total = 0;
   while (total < size) {
-    int res = socket->write(buffer, size);
+    int res = socket->write(buffer + total, size - total);
     if (res < 0) {
-      if (total > 0 && blocking && (errno == EAGAIN || errno == EINTR)) {
+      if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
+        socket->poll(POLLOUT, 0);
         continue;
       }
       return false;
@@ -591,7 +599,7 @@ blight_send_message(
     socket = sockets[fd]->get(0);
     socket->set_writable(true);
   }
-  int flags = fcntl(fd, F_GETFD, NULL);
+  int flags = fcntl(fd, F_GETFL);
   bool blocking = flags > 0 && !(flags & O_NONBLOCK);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
@@ -626,7 +634,7 @@ blight_send_message(
     );
     return -errno;
   }
-  if (size && !full_write(socket, data, size, blocking)) {
+  if (size && !full_write(socket, data, size, true)) {
     _WARN(
       "[blight_send_message] Failed to write connection message "
       "data: %s",
@@ -923,7 +931,7 @@ blight_surface_to_fbg(
   _fbg* fbg = fbg_customSetup(
     buf->width,
     buf->height,
-    3,
+    4,
     true,
     true,
     reinterpret_cast<void*>(surface),
@@ -1057,13 +1065,6 @@ connection_thread(
         if (res < 0) {
           _WARN("Failed to ack ping: %s", std::strerror(errno));
         }
-        fprintf(
-          stderr,
-          "<============================ %s:%d\t%d\n",
-          __FILE__,
-          __LINE__,
-          res
-        );
         blight_message_deref(message);
         break;
       }
@@ -1113,7 +1114,7 @@ blight_start_connection_thread(int fd) {
         connection_thread, fd, stop, std::ref(mutex), std::ref(condition)
       )
     };
-    lock.unlock(); // Allow ackQueuesMutex to be modified by tread
+    lock.unlock(); // Allow ackQueuesMutex to be modified by thread
     condition.wait(ulock);
   }
   return thread;
@@ -1325,5 +1326,9 @@ blight_ghost_control(int fd, BlightGhostControlMode mode) {
     -1,
     nullptr
   );
+}
+bool
+blight_is_valid_header(const blight_header_t header) {
+  return is_valid_header(header);
 }
 }

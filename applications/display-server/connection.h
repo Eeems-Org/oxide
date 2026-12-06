@@ -38,6 +38,7 @@ public:
   ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket);
 
   void setEnabled(bool enabled);
+  void stop();
   bool enabled();
 
 signals:

@@ -311,6 +311,9 @@ namespace BlightProtocol {
       return POLLHUP;
     }
     int revents = 0;
+    if (events & POLLIN && unread.size() > 0) {
+      revents |= POLLIN;
+    }
     switch (size) {
       case Small: {
         auto buffer = reinterpret_cast<RingBufferSmall*>(this->buffer.get());
@@ -353,6 +356,10 @@ namespace BlightProtocol {
   int RingSocket::poll(int events, int timeout) {
     if (handle() < 0) {
       return POLLHUP;
+    }
+    int revents = poll(events);
+    if (revents != 0) {
+      return revents;
     }
     switch (events) {
       case POLLIN:

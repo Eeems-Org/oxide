@@ -475,7 +475,7 @@ test_blight_surface_to_fbg(
   assert(fbg == NULL);
   assert(errno == EINVAL);
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -491,7 +491,7 @@ test_blight_surface_to_fbg(
 void
 test_blight_move_surface(int fd) {
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -557,7 +557,7 @@ test_blight_surface_id_list(int fd) {
   res = blight_surface_id_list_deref(list);
   assert(res == 0);
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -587,7 +587,7 @@ test_blight_surface_id_list_multiple(int fd) {
   blight_surface_id_t expected[3];
   for (int i = 0; i < 3; i++) {
     blight_buf_t* buf =
-      blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+      blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
     assert(buf != NULL);
     expected[i] = blight_add_surface(bus, buf);
     assert(expected[i] > 0);

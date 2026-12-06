@@ -91,12 +91,12 @@ namespace Blight {
       return dfd;
     })())
     , stop_requested(false)
-    , thread(run, this)
     , socket{BlightProtocol::DuplexRingSocket::fromMemory(
         m_fd,
         true,
         BlightProtocol::PacketSize::Small
-      )} {
+      )}
+    , thread(run, this) {
     if (socket != nullptr) {
       socket->get(0)->set_writable(true);
     }
@@ -163,6 +163,10 @@ namespace Blight {
     unsigned int __ackid
   ) {
     _DEBUG("[Blight::Connection::send(%d, [data], %d)", type, size);
+    if (socket == nullptr) {
+      _WARN("Failed to write connection message data: Socket does not exist");
+      return {};
+    }
     auto _ackid = __ackid ? __ackid : ++ackid;
     auto ack = ackid_ptr_t(new ackid_t(_ackid));
     switch (type) {

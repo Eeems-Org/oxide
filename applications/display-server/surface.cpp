@@ -136,6 +136,9 @@ Surface::id() {
 
 bool
 Surface::isValid() {
+  if (m_image == nullptr || m_image->isNull()) {
+    return false;
+  }
 #ifdef EPAPER
   return data != MAP_FAILED;
 #else

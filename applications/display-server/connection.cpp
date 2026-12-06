@@ -9,6 +9,7 @@
 #include <liboxide/signalhandler.h>
 #include <memory>
 #include <signal.h>
+#include <sys/poll.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -23,7 +24,6 @@
 #include <fcntl.h>
 #include <liboxide/devicesettings.h>
 #include <mxcfb.h>
-#include <sys/poll.h>
 
 #include "guithread.h"
 #endif
@@ -48,6 +48,11 @@ ReadThread::ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket)
 void
 ReadThread::setEnabled(bool enabled) {
   m_enabled = enabled;
+}
+
+void
+ReadThread::stop() {
+  m_stop = true;
 }
 
 bool
@@ -137,7 +142,9 @@ Connection::~Connection() {
     }
   }
   m_inputBuffers.clear();
-  m_buffer->close();
+  if (m_buffer != nullptr) {
+    m_buffer->close();
+  }
   ::close(m_pidFd);
   C_INFO("Connection destroyed");
 }
@@ -279,7 +286,10 @@ Connection::close() {
   }
   m_pingTimer.stop();
   m_notRespondingTimer.stop();
-  m_notifier->setEnabled(false);
+  if (m_notifier != nullptr) {
+    m_notifier->stop();
+    m_notifier->setEnabled(false);
+  }
   QList<std::shared_ptr<Surface>> allSurfaces;
   {
     QReadLocker _locker(&surfacesLock);
@@ -510,6 +520,7 @@ full_read(
       continue;
     }
     if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
+      socket->poll(POLLIN, 0);
       continue;
     }
     return false;
@@ -546,8 +557,24 @@ Connection::readSocket() {
       C_DEBUG(strerror(errno));
       break;
     }
+    if (!blight_is_valid_header(message->header)) {
+      C_WARNING(
+        "Recieved invalid message from socket ackid="
+        << message->header.ackid << ", type=" << message->header.type
+        << ", size=" << message->header.size
+      );
+      return;
+    }
     if (message->header.size) {
       Blight::data_t data;
+      try {
+        data = new unsigned char[message->header.size];
+      } catch (std::bad_alloc&) {
+        C_WARNING(
+          "Not enough memory to recieve " << message->header.size << " bytes"
+        );
+        return;
+      }
       if (!full_read(socket, data, message->header.size)) {
         C_DEBUG(strerror(errno));
         break;
