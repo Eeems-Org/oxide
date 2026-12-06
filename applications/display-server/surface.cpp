@@ -2,6 +2,7 @@
 
 #include "connection.h"
 #include "dbusinterface.h"
+#include <cstring>
 #ifdef EPAPER
 #include "guithread.h"
 #else
@@ -9,6 +10,7 @@
 #endif
 
 #include <liboxide/debug.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define S_DEBUG(msg) O_DEBUG("[" << id() << "]" << msg)
@@ -36,6 +38,19 @@ Surface::Surface(
   m_connection = dbusInterface->getConnection(connection);
   if (m_connection == nullptr) {
     S_WARNING("Failed to get shared pointer to connection");
+    return;
+  }
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    S_WARNING("Failed to inspect buffer" << std::strerror(errno));
+    return;
+  }
+  size_t requiredSize =
+    static_cast<size_t>(stride) * static_cast<size_t>(geometry.height());
+  if (static_cast<size_t>(st.st_size) < requiredSize) {
+    S_WARNING(
+      "Buffer too small: fd size" << st.st_size << "required" << requiredSize
+    );
     return;
   }
   m_id = QString("%1/surface/%2").arg(connection->id()).arg(identifier);
