@@ -95,24 +95,32 @@ static std::atomic_uint _marker = 0;
 using namespace BlightProtocol;
 bool
 is_valid_header(const blight_header_t& header) {
-  if (
-    header.type <= BlightMessageType::Invalid ||
-    header.type >= BlightMessageType::MAX
-  ) {
-    return false;
-  }
   switch (header.type) {
-    case BlightMessageType::Move:
+    case BlightMessageType::Ack:
+      return true;
+    case BlightMessageType::Ping:
+      return header.size == 0;
     case BlightMessageType::Repaint:
+      return header.size == sizeof(blight_packet_repaint_t);
+    case BlightMessageType::Move:
+      return header.size == sizeof(blight_packet_move_t);
     case BlightMessageType::Info:
     case BlightMessageType::Delete:
+      return header.size == sizeof(blight_surface_id_t);
+    case BlightMessageType::List:
+      // TODO - validate that res can be evenly divided by blight_surface_id_t
+      return true;
     case BlightMessageType::Raise:
     case BlightMessageType::Lower:
+      return header.size == sizeof(blight_surface_id_t);
     case BlightMessageType::Wait:
+      return header.size == sizeof(unsigned int);
+    case BlightMessageType::Focus:
+      return header.size == 0;
     case BlightMessageType::GhostControl:
-      return header.size > 0;
+      return header.size == sizeof(BlightGhostControlMode);
     default:
-      return true;
+      return false;
   }
 }
 
@@ -394,8 +402,10 @@ full_read(
       total += res;
       continue;
     }
-    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
-      socket->poll(POLLIN, 0);
+    if (total == 0 && errno != EAGAIN && errno != EINTR) {
+      return false;
+    }
+    if (socket->poll(POLLIN, 0) & POLLIN) {
       continue;
     }
     return false;
@@ -417,7 +427,10 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     socket->set_writable(false);
   }
   if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
-    socket->poll(POLLIN, 0);
+    if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+      errno = EPIPE;
+      return -errno;
+    }
   } else if (socket->poll(POLLIN) & POLLIN) {
     errno = EAGAIN;
     return -errno;
@@ -438,7 +451,10 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     return -errno;
   }
   if (static_cast<ssize_t>(res) < static_cast<ssize_t>(sizeof(header))) {
-    socket->poll(POLLIN, 0);
+    if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+      errno = EPIPE;
+      return -errno;
+    }
     if (!full_read(
           socket,
           reinterpret_cast<blight_data_t>(&header) + res,
@@ -480,7 +496,10 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     errno = ENOMEM;
     return -errno;
   }
-  socket->poll(POLLIN, 0);
+  if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+    errno = EPIPE;
+    return -errno;
+  }
   if (!full_read(socket, m->data, m->header.size)) {
     _WARN(
       "Failed to read connection message data: %s "
@@ -562,14 +581,17 @@ full_write(
   size_t total = 0;
   while (total < size) {
     int res = socket->write(buffer + total, size - total);
-    if (res < 0) {
-      if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
-        socket->poll(POLLOUT, 0);
-        continue;
-      }
+    if (res > 0) {
+      total += res;
+      continue;
+    }
+    if (total == 0 && errno != EAGAIN && errno != EINTR) {
       return false;
     }
-    total += res;
+    if (socket->poll(POLLOUT, 0) & POLLOUT) {
+      continue;
+    }
+    return false;
   }
   return true;
 }
@@ -615,7 +637,10 @@ blight_send_message(
     return -errno;
   }
   if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
-    socket->poll(POLLOUT, 0);
+    if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
+      errno = EPIPE;
+      return -errno;
+    }
   } else if (socket->poll(POLLOUT) & POLLOUT) {
     errno = EAGAIN;
     return -errno;
@@ -635,7 +660,10 @@ blight_send_message(
     return -errno;
   }
   if (size) {
-    socket->poll(POLLOUT, 0);
+    if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
+      errno = EPIPE;
+      return -errno;
+    }
     if (!full_write(socket, data, size)) {
       _WARN(
         "[blight_send_message] Failed to write connection message "

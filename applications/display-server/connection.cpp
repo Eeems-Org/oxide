@@ -61,8 +61,10 @@ full_read(
       total += res;
       continue;
     }
-    if (total > 0 && (errno == EAGAIN || errno == EINTR)) {
-      socket->poll(POLLIN, 0);
+    if (total == 0 && errno != EAGAIN && errno != EINTR) {
+      return false;
+    }
+    if (socket->poll(POLLIN, 0) & POLLIN) {
       continue;
     }
     return false;
@@ -82,7 +84,10 @@ ReadThread::stop() {
 void
 ReadThread::run() {
   while (!m_stop) {
-    m_socket->poll(POLLIN, 0);
+    if (!(m_socket->poll(POLLIN, 0) & POLLIN)) {
+      // Interrupt
+      break;
+    }
     if (m_stop) {
       break;
     }
@@ -116,7 +121,10 @@ ReadThread::run() {
         );
         break;
       }
-      m_socket->poll(POLLIN, 0);
+      if (!(m_socket->poll(POLLIN, 0) & POLLIN)) {
+        // Interrupt
+        break;
+      }
       if (!full_read(m_socket, data, message->header.size)) {
         O_DEBUG(strerror(errno));
         break;
@@ -699,8 +707,8 @@ Connection::message(Blight::message_ptr_t message) {
         delete data;
       } catch (const std::bad_alloc&) {
         C_WARNING("Could not allocate surface_info_t, not enough memory");
+        ack(message, 0, nullptr);
       }
-      ack(message, 0, nullptr);
       break;
     }
     case Blight::MessageType::Delete: {
@@ -710,6 +718,7 @@ Connection::message(Blight::message_ptr_t message) {
       auto surface = getSurface(surfaceId);
       if (surface == nullptr) {
         C_WARNING("Could not find surface" << surfaceId);
+        ack(message, 0, nullptr);
         break;
       }
       dbusInterface->removeSurface(surface->id());
@@ -743,6 +752,7 @@ Connection::message(Blight::message_ptr_t message) {
       memcpy(ack_data, list.data(), ack_size);
       if (ack_size != 0 && ack_data == nullptr) {
         C_WARNING("Could not allocate ack_data, not enough memory");
+        ack(message, 0, nullptr);
         break;
       }
       ack(message, ack_size, ack_data);
@@ -756,6 +766,7 @@ Connection::message(Blight::message_ptr_t message) {
       auto surface = getSurface(identifier);
       if (surface == nullptr) {
         C_WARNING("Could not find surface" << identifier);
+        ack(message, 0, nullptr);
         break;
       }
       surface->setVisible(true);
@@ -784,6 +795,7 @@ Connection::message(Blight::message_ptr_t message) {
       auto surface = getSurface(identifier);
       if (surface == nullptr) {
         C_WARNING("Could not find surface" << identifier);
+        ack(message, 0, nullptr);
         break;
       }
       surface->setVisible(false);
@@ -818,7 +830,6 @@ Connection::message(Blight::message_ptr_t message) {
             mxcfb_update_marker_data data{marker.value(), 0};
             if (::ioctl(fb, MXCFB_WAIT_FOR_UPDATE_COMPLETE, &data) == 0) {
               ::close(fb);
-              break;
             }
           }
         }
@@ -831,7 +842,10 @@ Connection::message(Blight::message_ptr_t message) {
     }
     case Blight::MessageType::Focus: {
       C_DEBUG("Focus requested");
-      dbusInterface->setFocus(dbusInterface->getConnection(this));
+      auto connection = dbusInterface->getConnection(this);
+      if (connection != nullptr) {
+        dbusInterface->setFocus(connection);
+      }
       ack(message, 0, nullptr);
       break;
     }

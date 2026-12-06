@@ -380,7 +380,7 @@ namespace BlightProtocol {
             break;
           }
         }
-        return POLLIN;
+        return poll(events);
       case POLLOUT:
         switch (size) {
           case Small: {
@@ -399,7 +399,7 @@ namespace BlightProtocol {
             break;
           }
         }
-        return POLLOUT;
+        return poll(events);
       default: {
         int revents = 0;
         if (timeout == 0) {
