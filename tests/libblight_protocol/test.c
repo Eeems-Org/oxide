@@ -202,18 +202,20 @@ test_blight_send_message(int fd, int pingid) {
   assert(res == 0);
   assert(response == NULL);
   blight_message_t* message = NULL;
+  int got_ack = 0;
   res = -EAGAIN;
-  while (-res == EAGAIN || -res == EINTR) {
+  while (-res == EAGAIN || -res == EINTR || (res == 0 && !got_ack)) {
     res = blight_message_from_socket(fd, &message);
     if (res == 0 && message != NULL) {
       if (message->header.type == Ack && message->header.ackid == 1) {
+        got_ack = 1;
         blight_message_deref(message);
         break;
       }
       blight_message_deref(message);
     }
   }
-  assert(res == 0);
+  assert(got_ack);
   return 1;
 }
 blight_buf_t*
