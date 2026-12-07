@@ -177,7 +177,7 @@ test_blight_message_from_socket(int fd) {
   int pingid = 0;
   blight_message_t* message = NULL;
   res = -EAGAIN;
-  while (-res == EAGAIN || -res == EINTR) {
+  while (-res == EAGAIN || -res == EINTR || (res == 0 && pingid == 0)) {
     res = blight_message_from_socket(fd, &message);
     if (res == 0 && message != NULL) {
       if (message->header.type == Ack && message->header.ackid == 1) {
