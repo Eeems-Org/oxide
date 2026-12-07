@@ -7,6 +7,7 @@
 #include <libblight/socket.h>
 #include <liboxide/debug.h>
 #include <liboxide/signalhandler.h>
+#include <liboxide/threading.h>
 #include <memory>
 #include <signal.h>
 #include <sys/cdefs.h>
@@ -625,7 +626,11 @@ Connection::message(Blight::message_ptr_t message) {
         repaint.mode,
         repaint.marker,
         false,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, this] {
+          Oxide::runLaterInMainThread([message, this] {
+            ack(message, 0, nullptr);
+          });
+        }
       );
 #else
       emit surface->update(rect);
@@ -670,7 +675,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, this] {
+          Oxide::runLaterInMainThread([message, this] {
+            ack(message, 0, nullptr);
+          });
+        }
       );
 #else
       surface->move(move.x, move.y);
@@ -781,7 +790,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         false,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, this] {
+          Oxide::runLaterInMainThread([message, this] {
+            ack(message, 0, nullptr);
+          });
+        }
       );
 #else
       ack(message, 0, nullptr);
@@ -809,7 +822,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, this] {
+          Oxide::runLaterInMainThread([message, this] {
+            ack(message, 0, nullptr);
+          });
+        }
       );
 #else
       ack(message, 0, nullptr);
