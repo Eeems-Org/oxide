@@ -955,7 +955,6 @@ Connection::ping() {
 #endif
     }
   }
-  m_pingTimer.start();
 }
 
 bool

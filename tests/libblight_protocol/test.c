@@ -170,16 +170,26 @@ test_blight_service_input_open() {
 }
 int
 test_blight_message_from_socket(int fd) {
-  int res = -EAGAIN;
+  blight_data_t response = NULL;
+  int res = blight_send_message(fd, Ping, 1, 0, NULL, -1, &response);
+  assert(res == 0);
+  assert(response == NULL);
+  int pingid = 0;
   blight_message_t* message = NULL;
+  res = -EAGAIN;
   while (-res == EAGAIN || -res == EINTR) {
     res = blight_message_from_socket(fd, &message);
+    if (res == 0 && message != NULL) {
+      if (message->header.type == Ack && message->header.ackid == 1) {
+        pingid = message->header.ackid;
+        blight_message_deref(message);
+        break;
+      }
+      blight_message_deref(message);
+    }
   }
   assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ping);
-  int pingid = message->header.ackid;
-  blight_message_deref(message);
+  assert(pingid == 1);
   return pingid;
 }
 int
@@ -188,29 +198,23 @@ test_blight_send_message(int fd, int pingid) {
   int res = blight_send_message(fd, Ack, pingid, 0, NULL, 0, &response);
   assert(res == 0);
   assert(response == NULL);
-  res = -EAGAIN;
-  blight_message_t* message = NULL;
-  while (-res == EAGAIN || -res == EINTR) {
-    res = blight_message_from_socket(fd, &message);
-  }
-  assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ping);
-  pingid = message->header.ackid;
-  blight_message_deref(message);
-  res = blight_send_message(fd, Ping, 1, 0, NULL, 9, &response);
+  res = blight_send_message(fd, Ping, 1, 0, NULL, -1, &response);
   assert(res == 0);
   assert(response == NULL);
+  blight_message_t* message = NULL;
   res = -EAGAIN;
   while (-res == EAGAIN || -res == EINTR) {
     res = blight_message_from_socket(fd, &message);
+    if (res == 0 && message != NULL) {
+      if (message->header.type == Ack && message->header.ackid == 1) {
+        blight_message_deref(message);
+        break;
+      }
+      blight_message_deref(message);
+    }
   }
   assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ack);
-  assert(message->header.ackid == 1);
-  blight_message_deref(message);
-  return pingid;
+  return 1;
 }
 blight_buf_t*
 test_blight_create_buffer() {
