@@ -243,8 +243,8 @@ namespace Oxide {
         painter.drawLine(globalStart, globalEnd);
       }
       m_pending += rect;
-      // Only send repaints every 16ms (~60fps)
-      if (m_LastPaint.elapsed() > 0.016) {
+      // Only send repaints every 11.8ms (~85fps)
+      if (m_LastPaint.elapsed() > 0.0118) {
         applyPending();
       }
       m_lastPoint = event->position();

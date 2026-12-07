@@ -431,7 +431,7 @@ blight_message_from_socket(int fd, blight_message_t** message) {
       errno = EPIPE;
       return -errno;
     }
-  } else if (socket->poll(POLLIN) & POLLIN) {
+  } else if (!(socket->poll(POLLIN) & POLLIN)) {
     errno = EAGAIN;
     return -errno;
   }
@@ -497,6 +497,7 @@ blight_message_from_socket(int fd, blight_message_t** message) {
     return -errno;
   }
   if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+    blight_message_deref(m);
     errno = EPIPE;
     return -errno;
   }
@@ -641,7 +642,7 @@ blight_send_message(
       errno = EPIPE;
       return -errno;
     }
-  } else if (socket->poll(POLLOUT) & POLLOUT) {
+  } else if (!(socket->poll(POLLOUT) & POLLOUT)) {
     errno = EAGAIN;
     return -errno;
   }

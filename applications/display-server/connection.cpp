@@ -19,6 +19,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QPointer>
 
 #include "dbusinterface.h"
 
@@ -626,9 +627,11 @@ Connection::message(Blight::message_ptr_t message) {
         repaint.mode,
         repaint.marker,
         false,
-        [message, this] {
-          Oxide::runLaterInMainThread([message, this] {
-            ack(message, 0, nullptr);
+        [message, connection = QPointer<Connection>(this)] {
+          Oxide::runLaterInMainThread([message, connection] {
+            if (!connection.isNull()) {
+              connection->ack(message, 0, nullptr);
+            }
           });
         }
       );
@@ -675,9 +678,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] {
-          Oxide::runLaterInMainThread([message, this] {
-            ack(message, 0, nullptr);
+        [message, connection = QPointer<Connection>(this)] {
+          Oxide::runLaterInMainThread([message, connection] {
+            if (!connection.isNull()) {
+              connection->ack(message, 0, nullptr);
+            }
           });
         }
       );
@@ -790,9 +795,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         false,
-        [message, this] {
-          Oxide::runLaterInMainThread([message, this] {
-            ack(message, 0, nullptr);
+        [message, connection = QPointer<Connection>(this)] {
+          Oxide::runLaterInMainThread([message, connection] {
+            if (!connection.isNull()) {
+              connection->ack(message, 0, nullptr);
+            }
           });
         }
       );
@@ -822,9 +829,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] {
-          Oxide::runLaterInMainThread([message, this] {
-            ack(message, 0, nullptr);
+        [message, connection = QPointer<Connection>(this)] {
+          Oxide::runLaterInMainThread([message, connection] {
+            if (!connection.isNull()) {
+              connection->ack(message, 0, nullptr);
+            }
           });
         }
       );
