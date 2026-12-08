@@ -10,6 +10,7 @@
 #include <QList>
 #include <QMutex>
 #include <QObject>
+#include <QPointer>
 #include <QReadWriteLock>
 #include <QRect>
 #include <QSocketNotifier>
@@ -32,22 +33,25 @@ struct DeviceInputBuffer {
   Blight::EvdevRingBuffer* buffer;
 };
 
+class Connection;
+
 class ReadThread : public QThread {
   Q_OBJECT
 
 public:
-  ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket);
+  ReadThread(
+    std::shared_ptr<BlightProtocol::RingSocket> socket,
+    QPointer<Connection> connection
+  );
 
   void stop();
-
-signals:
-  void message(Blight::message_ptr_t);
 
 protected:
   void run();
 
 private:
   std::shared_ptr<BlightProtocol::RingSocket> m_socket;
+  QPointer<Connection> m_connection;
   std::atomic<bool> m_stop{false};
 };
 
@@ -88,6 +92,7 @@ public:
   bool has(const QString& flag);
   void set(const QString& flag);
   void unset(const QString& flag);
+  void message(Blight::message_ptr_t message);
 
 signals:
   void finished();
@@ -99,7 +104,6 @@ public slots:
   void enablePing();
 
 private slots:
-  void message(Blight::message_ptr_t message);
   void notResponding();
   void ping();
 
@@ -121,7 +125,11 @@ private:
   std::atomic_ushort m_surfaceId;
   QStringList flags;
 
-  void
-  ack(Blight::message_ptr_t message, unsigned int size, Blight::data_t data);
+  void ack(
+    Blight::message_ptr_t message,
+    unsigned int size,
+    Blight::data_t data,
+    std::function<void()> callback = nullptr
+  );
   bool send(Blight::header_t header, Blight::data_t data, ssize_t size);
 };

@@ -74,8 +74,12 @@ full_read(
   return true;
 }
 
-ReadThread::ReadThread(std::shared_ptr<BlightProtocol::RingSocket> socket)
-  : m_socket{socket} {}
+ReadThread::ReadThread(
+  std::shared_ptr<BlightProtocol::RingSocket> socket,
+  QPointer<Connection> connection
+)
+  : m_socket{socket}
+  , m_connection{connection} {}
 
 void
 ReadThread::stop() {
@@ -138,7 +142,10 @@ ReadThread::run() {
     ) {
       break;
     }
-    emit this->message(message);
+    if (m_connection.isNull()) {
+      break;
+    }
+    m_connection->message(message);
   }
 }
 
@@ -164,8 +171,7 @@ Connection::Connection(pid_t pid, pid_t pgid)
   if (m_buffer != nullptr) {
     m_buffer->get(0)->set_writable(false);
     m_buffer->get(1)->set_writable(true);
-    m_notifier = new ReadThread(m_buffer->get(0));
-    connect(m_notifier, &ReadThread::message, this, &Connection::message);
+    m_notifier = new ReadThread(m_buffer->get(0), this);
     m_notifier->start();
   }
 
@@ -627,16 +633,12 @@ Connection::message(Blight::message_ptr_t message) {
         repaint.mode,
         repaint.marker,
         false,
-        [message, connection = QPointer<Connection>(this)] {
-          Oxide::runLaterInMainThread([message, connection] {
-            if (!connection.isNull()) {
-              connection->ack(message, 0, nullptr);
-            }
-          });
-        }
+        [message, this] { ack(message, 0, nullptr); }
       );
 #else
-      emit surface->update(rect);
+      Oxide::dispatchToMainThread([this, message, surface, rect]() {
+        emit surface->update(rect);
+      });
       ack(message, 0, nullptr);
 #endif
       break;
@@ -659,7 +661,11 @@ Connection::message(Blight::message_ptr_t message) {
       }
 #ifdef EPAPER
       auto rect = surface->geometry();
-      surface->move(move.x, move.y);
+#endif
+      Oxide::dispatchToMainThread([this, surface, move]() {
+        surface->move(move.x, move.y);
+      });
+#ifdef EPAPER
       guiThread->enqueue(
         surface,
         surface->rawRect(),
@@ -678,16 +684,9 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, connection = QPointer<Connection>(this)] {
-          Oxide::runLaterInMainThread([message, connection] {
-            if (!connection.isNull()) {
-              connection->ack(message, 0, nullptr);
-            }
-          });
-        }
+        [message, this] { ack(message, 0, nullptr); }
       );
 #else
-      surface->move(move.x, move.y);
       ack(message, 0, nullptr);
 #endif
       break;
@@ -716,9 +715,9 @@ Connection::message(Blight::message_ptr_t message) {
         ack(
           message,
           sizeof(Blight::surface_info_t),
-          reinterpret_cast<Blight::data_t>(data)
+          reinterpret_cast<Blight::data_t>(data),
+          [data]() { delete data; }
         );
-        delete data;
       } catch (const std::bad_alloc&) {
         C_WARNING("Could not allocate surface_info_t, not enough memory");
         ack(message, 0, nullptr);
@@ -735,7 +734,9 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      dbusInterface->removeSurface(surface->id());
+      Oxide::dispatchToMainThread([this, surface]() {
+        dbusInterface->removeSurface(surface->id());
+      });
 #ifdef EPAPER
       guiThread->enqueue(
         nullptr,
@@ -769,8 +770,7 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      ack(message, ack_size, ack_data);
-      free(ack_data);
+      ack(message, ack_size, ack_data, [ack_data]() { free(ack_data); });
       break;
     }
     case Blight::MessageType::Raise: {
@@ -783,9 +783,11 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      surface->setVisible(true);
-      surface->setZ(std::numeric_limits<int>::max());
-      dbusInterface->sortZ();
+      Oxide::dispatchToMainThread([this, surface]() {
+        surface->setVisible(true);
+        surface->setZ(std::numeric_limits<int>::max());
+        dbusInterface->sortZ();
+      });
 #ifdef EPAPER
       guiThread->enqueue(
         surface,
@@ -795,13 +797,7 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         false,
-        [message, connection = QPointer<Connection>(this)] {
-          Oxide::runLaterInMainThread([message, connection] {
-            if (!connection.isNull()) {
-              connection->ack(message, 0, nullptr);
-            }
-          });
-        }
+        [message, this] { ack(message, 0, nullptr); }
       );
 #else
       ack(message, 0, nullptr);
@@ -818,8 +814,10 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      surface->setVisible(false);
-      dbusInterface->sortZ();
+      Oxide::dispatchToMainThread([this, surface]() {
+        surface->setVisible(false);
+        dbusInterface->sortZ();
+      });
 #ifdef EPAPER
       guiThread->enqueue(
         nullptr,
@@ -829,13 +827,7 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, connection = QPointer<Connection>(this)] {
-          Oxide::runLaterInMainThread([message, connection] {
-            if (!connection.isNull()) {
-              connection->ack(message, 0, nullptr);
-            }
-          });
-        }
+        [message, this] { ack(message, 0, nullptr); }
       );
 #else
       ack(message, 0, nullptr);
@@ -868,10 +860,12 @@ Connection::message(Blight::message_ptr_t message) {
     }
     case Blight::MessageType::Focus: {
       C_DEBUG("Focus requested");
-      auto connection = dbusInterface->getConnection(this);
-      if (connection != nullptr) {
-        dbusInterface->setFocus(connection);
-      }
+      Oxide::dispatchToMainThread([this]() {
+        auto connection = dbusInterface->getConnection(this);
+        if (connection != nullptr) {
+          dbusInterface->setFocus(connection);
+        }
+      });
       ack(message, 0, nullptr);
       break;
     }
@@ -899,10 +893,12 @@ Connection::message(Blight::message_ptr_t message) {
 #ifdef ACK_DEBUG
         O_DEBUG("Pong recieved" << message->header.ackid);
 #endif
-        m_notRespondingTimer.stop();
-        m_pingTimer.stop();
-        m_pingTimer.start();
-        m_notRespondingTimer.start();
+        Oxide::dispatchToMainThread([this] {
+          m_notRespondingTimer.stop();
+          m_pingTimer.stop();
+          m_pingTimer.start();
+          m_notRespondingTimer.start();
+        });
         break;
       }
       C_WARNING("Unexpected ack from client" << message->header.ackid);
@@ -932,12 +928,26 @@ void
 Connection::ack(
   Blight::message_ptr_t message,
   unsigned int size,
-  Blight::data_t data
+  Blight::data_t data,
+  std::function<void()> callback
 ) {
-  auto ack = Blight::message_t::create_ack(message.get(), size);
-  if (send(ack, data, size)) {
-    C_DEBUG("Acked:" << ack.ackid << size);
-  }
+  Oxide::runLaterInMainThread(
+    [message, size, data, callback, connection = QPointer<Connection>(this)] {
+      if (connection.isNull()) {
+        if (callback != nullptr) {
+          callback();
+        }
+        return;
+      }
+      auto ack = Blight::message_t::create_ack(message.get(), size);
+      if (connection->send(ack, data, size)) {
+        C_DEBUG("Acked:" << ack.ackid << size);
+      }
+      if (callback != nullptr) {
+        callback();
+      }
+    }
+  );
 }
 
 void
@@ -963,6 +973,9 @@ Connection::send(Blight::header_t header, Blight::data_t data, ssize_t size) {
     return false;
   }
   auto socket = m_buffer->get(1);
+  if (socket == nullptr) {
+    return false;
+  }
   if (
     socket->write(
       reinterpret_cast<Blight::data_t>(&header), sizeof(Blight::header_t)
