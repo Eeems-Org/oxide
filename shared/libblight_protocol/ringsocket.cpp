@@ -392,12 +392,11 @@ namespace BlightProtocol {
         }
         return poll(events);
       default: {
-        int revents = 0;
         if (timeout == 0) {
           while (true) {
             int revents = poll(events);
             if (revents != 0) {
-              break;
+              return revents;
             }
             struct timespec args{
               .tv_sec = 0,
@@ -406,8 +405,8 @@ namespace BlightProtocol {
               res;
             nanosleep(&args, &res);
           }
-          return revents;
         }
+        int revents = 0;
         int remaining = timeout;
         auto start = std::chrono::steady_clock::now();
         while (remaining > 0) {
