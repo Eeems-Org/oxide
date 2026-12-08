@@ -365,7 +365,9 @@ Connection::close() {
     m_notifier->stop();
     qApp->processEvents(QEventLoop::ExcludeUserInputEvents, 100);
     if (!m_notifier->wait(500)) {
-      C_WARNING("m_notifier did not exit in time");
+      C_WARNING("m_notifier did not exit in time, terminating");
+      m_notifier->terminate();
+      m_notifier->wait();
     }
   }
   QList<std::shared_ptr<Surface>> allSurfaces;
