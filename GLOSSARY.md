@@ -17,7 +17,7 @@ The `QAbstractListModel` subclass (`AppListModel`) that holds the sorted, filter
 _Avoid_: app model, launcher model
 
 **Apps**:
-The D-Bus interface `codes.eeems.oxide1.Apps` (provided by **Tarnish**) that owns the registry of all **Applications**, tracks their lifecycle (**runningApplications**, **pausedApplications**, **previousApplications**), and emits signals on registration, launch, pause, resume, and exit. The launcher maintains its own local QML `state` property (`Starting`, `Ready`, `Stopping`) and calls `startup()` before `refreshApps()`.
+The D-Bus interface `codes.eeems.oxide1.Apps` (provided by **Tarnish**) that owns the registry of all **Applications**, tracks their lifecycle (**runningApplications**, **pausedApplications**, **previousApplications**), and emits signals on registration, launch, pause, resume, and exit. The launcher maintains its own local QML `state` property (`loading`, `loaded`, `itemInfo`, `calendar`) and calls `startup()` before `refreshApps()`.
 _Avoid_: app manager, app registry
 
 **Application**:
