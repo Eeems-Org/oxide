@@ -17,7 +17,7 @@ The `QAbstractListModel` subclass (`AppListModel`) that holds the sorted, filter
 _Avoid_: app model, launcher model
 
 **Apps**:
-The D-Bus interface `codes.eeems.oxide1.Apps` (provided by **Tarnish**) that owns the registry of all **Applications**, tracks their lifecycle (**runningApplications**, **pausedApplications**, **previousApplications**), and emits signals on registration, launch, pause, resume, and exit. Has a `state` property: effectively `Starting`, `Ready`, `Stopping`. Launcher waits for `Ready` before calling `refreshApps()` and `startup()`.
+The D-Bus interface `codes.eeems.oxide1.Apps` (provided by **Tarnish**) that owns the registry of all **Applications**, tracks their lifecycle (**runningApplications**, **pausedApplications**, **previousApplications**), and emits signals on registration, launch, pause, resume, and exit. The launcher maintains its own local QML `state` property (`Starting`, `Ready`, `Stopping`) and calls `startup()` before `refreshApps()`.
 _Avoid_: app manager, app registry
 
 **Application**:
@@ -37,7 +37,7 @@ A JSON file (conventionally in `/home/root/.local/share/applications/`) describi
 _Avoid_: desktop file, manifest, app descriptor
 
 **Application State**:
-Per-application state: `Inactive` (not running), `InForeground` (running with focus), `InBackground` (running without focus), `Paused` (suspended via SIGUSR2 handshake; if the app fails to acknowledge within the timeout, Tarnish sends SIGSTOP to pause it). Tracked in **Apps** `runningApplications` (InForeground + InBackground) vs `pausedApplications` (Paused).
+Per-application state: `Inactive` (not running), `InForeground` (running with focus), `InBackground` (running without focus), `Paused` (stopped process state: successful SIGUSR2 acknowledgement leaves a Backgroundable app InBackground, while Foreground apps receive SIGSTOP directly). Tracked in **Apps** `runningApplications` (InForeground + InBackground) vs `pausedApplications` (Paused).
 _Avoid_: app status, process state
 
 **Application Type**:
@@ -53,7 +53,7 @@ An **Application** of type `Background`; runs without UI focus and can persist a
 _Avoid_: daemon, service
 
 **Backgroundable Application**:
-An **Application** of type `Backgroundable`; can be moved between foreground and background. The move is initiated by **Tarnish** via a `SIGUSR2` (background) / `SIGUSR1` (foreground) handshake: Tarnish sends the signal, the app must acknowledge by sending the same signal back. If no acknowledgement within timeout, Tarnish force-pauses the app by sending `SIGSTOP`.
+An **Application** of type `Backgroundable`; can be moved between foreground and background. The move is initiated by **Tarnish** via a `SIGUSR2` (background) / `SIGUSR1` (foreground) handshake: Tarnish sends the signal, the app must acknowledge by sending the same signal back. On background timeout, Tarnish force-pauses the app by sending `SIGSTOP`. On foreground timeout, Tarnish logs a warning and continues focusing the app (handled by `Application::uninterruptApplication()`).
 _Avoid_: flexible app
 
 **Blight**:
@@ -113,7 +113,7 @@ The **Default Application** shown when the device is locked (`lockscreenApplicat
 _Avoid_: lock app, locker
 
 **Lockscreen Integration Flow**:
-On resume, if `System.lockOnSuspend = true`, **Tarnish** launches the **Lockscreen Application** before returning focus to the previous foreground app. **Tarnish**'s `SystemAPI::lockTimeout()` brings the lockscreen forward; the lockscreen returns to the previous application only after a successful PIN check.
+On resume, if `System.lockOnSuspend = true`, **Tarnish** launches the **Lockscreen Application** before returning focus to the previous foreground app. **Tarnish**'s `SystemAPI::lockTimeout()` brings the lockscreen forward; the lockscreen returns to the previous application only after a successful PIN check when a PIN is configured. When the configured PIN is blank, the lockscreen calls `previousApplication()` without a PIN check.
 _Avoid_: lock flow, suspend resume lock
 
 **Notification**:
@@ -129,7 +129,7 @@ A string identifier granted to an **Application** (e.g., `network`, `bluetooth`)
 _Avoid_: capability, privilege
 
 **Power**:
-The D-Bus interface `codes.eeems.oxide1.Power` (provided by **Tarnish**) exposing battery state (level, charging, temperature), charger state. Emits `batteryWarning` (missing battery information or a status/health warning) and `batteryAlert` (health or temperature alert). **Tarnish** auto-suspends on critical battery if not inhibited.
+The D-Bus interface `codes.eeems.oxide1.Power` (provided by **Tarnish**) exposing battery state (level, charging, temperature), charger state. Emits `batteryWarning` (missing battery information or a status/health warning) and `batteryAlert` (health or temperature alert).
 _Avoid_: battery service, power manager
 
 **Previous Applications**:
