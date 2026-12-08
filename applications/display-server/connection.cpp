@@ -957,7 +957,7 @@ Connection::ack(
       }
       auto ack = Blight::message_t::create_ack(message.get(), size);
       if (connection->send(ack, data, size)) {
-        C_DEBUG("Acked:" << ack.ackid << size);
+        O_DEBUG("[" << connection->id() << "]" << "Acked:" << ack.ackid << size)
       }
       if (callback != nullptr) {
         callback();

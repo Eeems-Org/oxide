@@ -417,6 +417,9 @@ public:
       if (sync == nullptr) {
         sync = dlsym(RTLD_DEFAULT, "_ZN19EPFramebufferTcon4syncEv");
       }
+      if (sync == nullptr) {
+        sync = dlsym(RTLD_DEFAULT, "_ZN17EPFramebufferTcon4syncEv");
+      }
 #endif
       return reinterpret_cast<void (*)(void*)>(sync);
     }();
