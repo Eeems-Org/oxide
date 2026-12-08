@@ -436,12 +436,12 @@ namespace BlightProtocol {
   }
 
   int RingSocket::close() {
+    auto base = this->base();
     std::shared_ptr<void> buffer = std::move(this->buffer);
     if (buffer == nullptr) {
       errno = EBADF;
       return -1;
     }
-    auto base = this->base();
     if (base != nullptr) {
       base->setFlags(RingSocketFlags::Closed);
       interrupt();
