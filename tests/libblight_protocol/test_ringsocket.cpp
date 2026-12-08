@@ -395,7 +395,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t data_size) {
   }
 
   for (int iter = 0; iter < iterations; iter++) {
-    auto [writer, reader] = RingSocket::create_pair(size);
+    auto [writer, reader] = RingSocket::create_pair(true, size);
     VERIFY_RETURN(writer != nullptr && reader != nullptr, "create_pair failed");
     VERIFY_RETURN(writer->is_writable(), "writer is not writable");
     VERIFY_RETURN(!reader->is_writable(), "reader is writable");

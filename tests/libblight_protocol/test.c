@@ -259,6 +259,7 @@ test_blight_message_from_socket_blocking_waits() {
   while (!atomic_load(&ready)) {
     short_sleep();
   }
+  assert(res == -1);
   short_sleep();
   short_sleep();
   short_sleep();
