@@ -49,14 +49,41 @@ namespace BlightProtocol {
 
   enum PacketSize { Small = 0, Medium = 1, Large = 2 };
 
+  enum RingSocketFlags : uint32_t {
+    None = 0,
+    Closed = 1 << 0,
+    Blocking = 1 << 1
+  };
+
+  constexpr RingSocketFlags operator|(RingSocketFlags a, RingSocketFlags b) {
+    return static_cast<RingSocketFlags>(
+      static_cast<uint32_t>(a) | static_cast<uint32_t>(b)
+    );
+  }
+  constexpr RingSocketFlags operator&(RingSocketFlags a, RingSocketFlags b) {
+    return static_cast<RingSocketFlags>(
+      static_cast<uint32_t>(a) & static_cast<uint32_t>(b)
+    );
+  }
+  constexpr RingSocketFlags operator^(RingSocketFlags a, RingSocketFlags b) {
+    return static_cast<RingSocketFlags>(
+      static_cast<uint32_t>(a) ^ static_cast<uint32_t>(b)
+    );
+  }
+  constexpr RingSocketFlags operator~(RingSocketFlags a) {
+    return static_cast<RingSocketFlags>(~static_cast<uint32_t>(a));
+  }
+
+  class DuplexRingSocket;
+
   class RingSocket {
   public:
     static std::shared_ptr<RingSocket>
     create(bool blocking = true, PacketSize size = PacketSize::Small);
     static std::shared_ptr<RingSocket>
-    open(int fd, bool blocking, PacketSize size, off_t offset = 0);
+    open(int fd, PacketSize size, off_t offset = 0);
     static std::shared_ptr<RingSocket>
-    open(int fd, std::shared_ptr<void>, bool blocking, PacketSize size);
+    open(int fd, std::shared_ptr<void> buffer, PacketSize size);
     static std::pair<std::shared_ptr<RingSocket>, std::shared_ptr<RingSocket>>
     create_pair(bool blocking = true, PacketSize size = PacketSize::Small);
 
@@ -71,24 +98,27 @@ namespace BlightProtocol {
     int poll(int events);
     int poll(int events, int timeout);
     int close();
-    bool is_blocking();
-    void set_blocking(bool blocking);
+    bool is_blocking() const;
+    bool is_closed() const;
     int handle();
     bool is_writable();
     void set_writable(bool writable);
     void interrupt();
 
   protected:
-    explicit RingSocket(int fd, bool blocking, PacketSize size, off_t offset);
     explicit RingSocket(
       int fd,
       std::shared_ptr<void> buffer,
-      bool blocking,
-      PacketSize size
+      PacketSize size,
+      off_t offset
     );
+    explicit RingSocket(int fd, std::shared_ptr<void> buffer, PacketSize size);
+    RingBufferBase* base();
+    RingBufferBase* base() const;
+
+    friend class DuplexRingSocket;
 
   private:
-    bool blocking;
     bool writable;
     int fd;
     std::shared_ptr<void> buffer;
@@ -104,8 +134,7 @@ namespace BlightProtocol {
 
   class DuplexRingSocket {
   public:
-    static std::shared_ptr<DuplexRingSocket>
-    fromMemory(int fd, bool blocking, PacketSize size);
+    static std::shared_ptr<DuplexRingSocket> open(int fd, PacketSize size);
     static std::shared_ptr<DuplexRingSocket>
     create(bool blocking = true, PacketSize size = PacketSize::Small);
 
@@ -122,16 +151,14 @@ namespace BlightProtocol {
     int handle();
 
   protected:
-    explicit DuplexRingSocket(int fd, bool blocking, PacketSize size);
+    explicit DuplexRingSocket(int fd, PacketSize size);
     explicit DuplexRingSocket(
       int fd,
       std::shared_ptr<void> buffer,
-      bool blocking,
       PacketSize size
     );
     explicit DuplexRingSocket(
       std::pair<int, std::shared_ptr<void>> data,
-      bool blocking,
       PacketSize size
     );
 

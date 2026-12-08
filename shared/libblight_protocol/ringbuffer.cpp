@@ -15,7 +15,8 @@ namespace BlightProtocol {
     , overflow{0}
     , head_interrupted{false}
     , tail_interrupted{false}
-    , allow_overflow{allow_overflow} {}
+    , allow_overflow{allow_overflow}
+    , flags{0} {}
 
   RingBufferBase::~RingBufferBase() {}
 
@@ -212,6 +213,18 @@ namespace BlightProtocol {
   }
   bool RingBufferBase::can_overflow() const {
     return allow_overflow;
+  }
+
+  uint32_t RingBufferBase::getFlags() const {
+    return flags.load(std::memory_order_acquire);
+  }
+
+  void RingBufferBase::setFlags(uint32_t bits) {
+    flags.fetch_or(bits, std::memory_order_release);
+  }
+
+  bool RingBufferBase::testFlags(uint32_t mask) const {
+    return (flags.load(std::memory_order_acquire) & mask) != 0;
   }
 
   template class LIBBLIGHT_PROTOCOL_EXPORT

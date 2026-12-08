@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -226,6 +227,14 @@ test_blight_message_from_socket_nonblocking_returns_eagain() {
   test_ring_socket_close(fd);
 }
 void
+short_sleep() {
+  struct timespec args;
+  args.tv_sec = 0;
+  args.tv_nsec = 100;
+  struct timespec res;
+  nanosleep(&args, &res);
+}
+void
 test_blight_message_from_socket_blocking_waits() {
   int fd = create_test_connection_fd();
   assert(fd > 0);
@@ -234,20 +243,31 @@ test_blight_message_from_socket_blocking_waits() {
   assert(flags >= 0);
   assert((flags & O_NONBLOCK) == 0);
 
-  int writer_res = 0;
+  _Atomic bool ready = false;
+  int res = -1;
+  blight_message_t* msg = NULL;
 
-  void* writer_fn(void* arg) {
-    int* fd_ptr = (int*)arg;
-    blight_header_t header = {.type = Ping, .ackid = 1, .size = 0};
-    writer_res = test_ring_socket_write(*fd_ptr, &header, sizeof(header));
+  void* reader_fn() {
+    atomic_store(&ready, true);
+    res = blight_message_from_socket(fd, &msg);
     return NULL;
   }
 
-  pthread_t writer;
-  assert(pthread_create(&writer, NULL, writer_fn, &fd) == 0);
+  pthread_t reader;
+  assert(pthread_create(&reader, NULL, reader_fn, NULL) == 0);
 
-  blight_message_t* msg = NULL;
-  int res = blight_message_from_socket(fd, &msg);
+  while (!atomic_load(&ready)) {
+    short_sleep();
+  }
+  short_sleep();
+  short_sleep();
+  short_sleep();
+  assert(res == -1);
+
+  blight_header_t header = {.type = Ping, .ackid = 1, .size = 0};
+  assert(test_ring_socket_write(fd, &header, sizeof(header)) == sizeof(header));
+  pthread_join(reader, NULL);
+
   assert(res == 0);
   assert(msg != NULL);
   assert(msg->header.type == Ping);
@@ -255,8 +275,6 @@ test_blight_message_from_socket_blocking_waits() {
   blight_message_deref(msg);
 
   test_ring_socket_close(fd);
-  pthread_join(writer, NULL);
-  assert(writer_res == 0);
 }
 void
 test_blight_message_from_data_rejects_zero_data() {

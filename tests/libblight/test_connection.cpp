@@ -16,7 +16,6 @@ test_Connection::test_surfaces_data_parsing() {
     true, BlightProtocol::PacketSize::Small
   );
   QVERIFY(socket != nullptr);
-
   int fd = socket->handle();
   int flags = fcntl(fd, F_GETFL);
   QVERIFY(flags >= 0);

@@ -234,11 +234,11 @@ blight_service_open(blight_bus* bus) {
     errno = e;
     return -errno;
   }
-  auto socket = DuplexRingSocket::fromMemory(dfd, true, PacketSize::Small);
+  auto socket = DuplexRingSocket::open(dfd, PacketSize::Small);
   if (socket == nullptr) {
     e = errno;
     _WARN(
-      "[blight_service_open::DuplexRingSocket::fromMemory(...)] Error: %s",
+      "[blight_service_open::DuplexRingSocket::open(...)] Error: %s",
       std::strerror(e)
     );
     ::close(dfd);
@@ -268,7 +268,7 @@ blight_service_attach(int fd) {
       return 0;
     }
   }
-  auto socket = DuplexRingSocket::fromMemory(fd, true, PacketSize::Small);
+  auto socket = DuplexRingSocket::open(fd, PacketSize::Small);
   if (socket == nullptr) {
     return -errno;
   }
@@ -1153,6 +1153,7 @@ connection_thread(
         blight_message_deref(message);
     }
   }
+  blight_service_deref(dfd);
   {
     std::lock_guard lock(ackQueuesMutex);
     UNUSED(lock);

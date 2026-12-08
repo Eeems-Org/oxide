@@ -40,6 +40,7 @@ namespace BlightProtocol {
     alignas(64) AtomicWord head;
     alignas(64) AtomicWord tail;
     alignas(64) AtomicWord overflow;
+    alignas(64) AtomicWord flags;
     std::atomic<bool> head_interrupted;
     std::atomic<bool> tail_interrupted;
     bool allow_overflow;
@@ -71,6 +72,20 @@ namespace BlightProtocol {
     size_t size() const;
     void interrupt() noexcept;
     bool can_overflow() const;
+
+    uint32_t getFlags() const;
+    void setFlags(uint32_t bits);
+    bool testFlags(uint32_t mask) const;
+
+    template<typename Enum>
+    void setFlags(Enum flag) {
+      setFlags(static_cast<uint32_t>(flag));
+    }
+
+    template<typename Enum>
+    bool testFlags(Enum flag) const {
+      return testFlags(static_cast<uint32_t>(flag));
+    }
 
     static int createSharedMemoryInstance(
       size_t size,
@@ -221,7 +236,7 @@ namespace BlightProtocol {
     RingBuffer<T, Size>& operator[](size_t index) { return get(index); }
 
     const RingBuffer<T, Size>& operator[](size_t index) const {
-      return const_cast<DuplexRingBuffer*>(this)->operator[](index);
+      return const_cast<DuplexRingBuffer*>(this)->get(index);
     }
 
     static DuplexRingBuffer<T, Size>* fromSharedMemory(int fd) {

@@ -33,8 +33,7 @@ test_DuplexRingSocket::test_create_and_handle() {
 void
 test_DuplexRingSocket::test_from_memory() {
   auto socket0 = DuplexRingSocket::create(true, PacketSize::Small);
-  auto socket1 =
-    DuplexRingSocket::fromMemory(socket0->handle(), true, PacketSize::Small);
+  auto socket1 = DuplexRingSocket::open(socket0->handle(), PacketSize::Small);
 
   QVERIFY2(socket0 != nullptr, strerror(errno));
   QVERIFY2(socket1 != nullptr, strerror(errno));
@@ -210,7 +209,7 @@ run_speed_test(PacketSize size, size_t data_size) {
     if (socket0 == nullptr) {
       return static_cast<size_t>(-1);
     }
-    auto socket1 = DuplexRingSocket::fromMemory(socket0->handle(), false, size);
+    auto socket1 = DuplexRingSocket::open(socket0->handle(), size);
     if (socket1 == nullptr) {
       return static_cast<size_t>(-1);
     }

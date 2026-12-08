@@ -107,6 +107,7 @@ test_RingSocket::test_close_twice_returns_epipe() {
   QVERIFY2(socket != nullptr, strerror(errno));
   QVERIFY(socket->is_writable());
   QCOMPARE(socket->close(), 0);
+
   errno = 0;
   QCOMPARE(socket->close(), -1);
   QCOMPARE(errno, EBADF);
@@ -271,7 +272,7 @@ test_RingSocket::test_read_write_pair() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_small() {
-  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+  if (getenv("SKIP_SPEED_TESTS") != nullptr) {
     QSKIP("Speed tests skipped");
   }
   RUN_SPEED_TEST(Small, 256);
@@ -281,7 +282,7 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed_small() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_medium() {
-  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+  if (getenv("SKIP_SPEED_TESTS") != nullptr) {
     QSKIP("Speed tests skipped");
   }
   RUN_SPEED_TEST(Small, 256);
@@ -291,7 +292,7 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed_medium() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_large() {
-  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+  if (getenv("SKIP_SPEED_TESTS") != nullptr) {
     QSKIP("Speed tests skipped");
   }
   RUN_SPEED_TEST(Small, 256);
@@ -394,7 +395,7 @@ test_RingSocket::run_speed_test(PacketSize size, size_t data_size) {
   }
 
   for (int iter = 0; iter < iterations; iter++) {
-    auto [writer, reader] = RingSocket::create_pair(true, size);
+    auto [writer, reader] = RingSocket::create_pair(size);
     VERIFY_RETURN(writer != nullptr && reader != nullptr, "create_pair failed");
     VERIFY_RETURN(writer->is_writable(), "writer is not writable");
     VERIFY_RETURN(!reader->is_writable(), "reader is writable");

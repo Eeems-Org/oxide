@@ -88,9 +88,8 @@ namespace Blight {
       return dfd;
     })())
     , stop_requested(false)
-    , socket{BlightProtocol::DuplexRingSocket::fromMemory(
+    , socket{BlightProtocol::DuplexRingSocket::open(
         m_fd,
-        true,
         BlightProtocol::PacketSize::Small
       )}
     , thread(run, this) {
@@ -102,6 +101,10 @@ namespace Blight {
   Connection::~Connection() {
     stop_requested = true;
     if (thread.joinable()) {
+      auto socket = this->socket->get(1);
+      if (socket != nullptr) {
+        socket->interrupt();
+      }
       thread.join();
     }
     m_inputBuffers.clear();
