@@ -122,14 +122,14 @@ EvDevDevice::readEvents() {
         emit inputEvents(events);
         events.clear();
       }
-    } while (libevdev_has_event_pending(dev));
+    } while (libevdev_has_event_pending(dev) || sync);
     emitSomeEvents();
     if (res == -ENODEV) {
       // Device went away
       O_WARNING("Device disapeared while reading events");
       return;
     }
-    if (res && res != -EAGAIN) {
+    if (res < 0 && res != -EAGAIN) {
       O_WARNING("Failed to read input for " << name() << ":" << strerror(-res));
     }
     notifier->setEnabled(true);
