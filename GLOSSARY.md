@@ -109,7 +109,7 @@ A directional gesture from a screen edge inwards. Directions: `Left` (left edge 
 _Avoid_: gesture, drag
 
 **System Application**:
-An **Application** with `systemApp = true`; part of the base system image.
+An **Application** with `systemApp = true`.
 _Avoid_: built-in app, stock app
 
 **Tarnish**:
