@@ -1120,8 +1120,7 @@ connection_thread(
     }
     auto iter = waiting.begin();
     while (iter != waiting.end()) {
-      auto& ack = *iter;
-      if (!ack->done) {
+      if (!(*iter).second->done) {
         iter++;
         continue;
       }

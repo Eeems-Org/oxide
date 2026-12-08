@@ -363,7 +363,10 @@ Connection::close() {
   m_notRespondingTimer.stop();
   if (m_notifier != nullptr) {
     m_notifier->stop();
-    m_notifier->wait();
+    qApp->processEvents(QEventLoop::ExcludeUserInputEvents, 100);
+    if (!m_notifier->wait(500)) {
+      C_WARNING("m_notifier did not exit in time");
+    }
   }
   QList<std::shared_ptr<Surface>> allSurfaces;
   {
@@ -876,13 +879,13 @@ Connection::message(Blight::message_ptr_t message) {
     }
     case Blight::MessageType::Focus: {
       C_DEBUG("Focus requested");
-      Oxide::runLaterInMainThread([this]() {
+      Oxide::dispatchToMainThread([this]() {
         auto connection = dbusInterface->getConnection(this);
         if (connection != nullptr) {
           dbusInterface->setFocus(connection);
         }
-        ack(message, 0, nullptr);
       });
+      ack(message, 0, nullptr);
       break;
     }
     case Blight::MessageType::GhostControl: {
@@ -909,7 +912,7 @@ Connection::message(Blight::message_ptr_t message) {
 #ifdef ACK_DEBUG
         O_DEBUG("Pong recieved" << message->header.ackid);
 #endif
-        Oxide::dispatchToMainThread([this] {
+        Oxide::runLaterInMainThread([this] {
           m_notRespondingTimer.stop();
           m_pingTimer.stop();
           m_pingTimer.start();

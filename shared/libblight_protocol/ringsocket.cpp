@@ -446,28 +446,6 @@ namespace BlightProtocol {
       interrupt();
     }
     this->buffer = nullptr;
-    if (writable) {
-      switch (size) {
-        case Small: {
-          PacketSmall packet{};
-          reinterpret_cast<RingBufferSmall*>(buffer.get())->insert(packet);
-          break;
-        }
-        case Medium: {
-          PacketMedium packet{};
-          reinterpret_cast<RingBufferMedium*>(buffer.get())->insert(packet);
-          break;
-        }
-        case Large: {
-          PacketLarge packet{};
-          reinterpret_cast<RingBufferLarge*>(buffer.get())->insert(packet);
-          break;
-        }
-        default:
-          errno = EBADF;
-          return -1;
-      }
-    }
     if (fd >= 0) {
       ::close(fd);
       fd = -1;

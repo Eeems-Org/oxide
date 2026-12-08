@@ -47,10 +47,7 @@ namespace Oxide {
   }
 
   void dispatchToMainThread(std::function<void()> callback) {
-    dispatchToMainThread<int>([callback] {
-      callback();
-      return 0;
-    });
+    dispatchToThread(qApp, std::move(callback));
   }
 
   void dispatchToThread(QThread* thread, std::function<void()> callback) {
@@ -61,26 +58,26 @@ namespace Oxide {
     // We are on a different thread
     Q_ASSERT(!QCoreApplication::startingUp());
     O_DEBUG("Dispatching to thread" << thread);
-    QTimer* timer = new QTimer();
-    timer->setSingleShot(true);
-    timer->moveToThread(thread);
-    bool finished = false;
-    QObject::connect(
-      timer, &QTimer::timeout, thread, [callback, thread, &finished] {
-        Q_ASSERT(QThread::currentThread() == thread);
-        // This runs on the correct thread
-        callback();
-        finished = true;
-      }
-    );
+    QObject object;
+    object.moveToThread(thread);
     QMetaObject::invokeMethod(
-      timer, "start", Qt::BlockingQueuedConnection, Q_ARG(int, 0)
+      &object, std::move(callback), Qt::BlockingQueuedConnection
     );
-    // Don't use an event loop to avoid deadlocks
-    while (!finished) {
-      QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    O_DEBUG("Thread dispatch finished" << thread);
+  }
+
+  void dispatchToThread(QObject* parent, std::function<void()> callback) {
+    auto* thread = parent->thread();
+    if (QThread::currentThread() == thread) {
+      // Already on the correct thread
+      return callback();
     }
-    timer->deleteLater();
+    // We are on a different thread
+    Q_ASSERT(!QCoreApplication::startingUp());
+    O_DEBUG("Dispatching to thread" << thread);
+    QMetaObject::invokeMethod(
+      parent, std::move(callback), Qt::BlockingQueuedConnection
+    );
     O_DEBUG("Thread dispatch finished" << thread);
   }
 
@@ -89,41 +86,48 @@ namespace Oxide {
     O_DEBUG("Run later on thread" << thread);
 #endif
     QTimer* timer = new QTimer();
-    timer->moveToThread(thread);
-    timer->setSingleShot(true);
-    QObject::connect(
-      timer, &QTimer::timeout, thread, [timer, callback, thread] {
-        callback();
-        timer->deleteLater();
+    runLater(timer, [timer, std::move(callback),
+#ifdef DEBUG_RUN_LATER
+       ,
+       thread
+#endif] {
+      callback();
+      timer->deleteLater();
 #ifdef DEBUG_RUN_LATER
         O_DEBUG("Ran on thread" << thread);
 #endif
-      }
-    );
-    QMetaObject::invokeMethod(
-      timer, "start", Qt::QueuedConnection, Q_ARG(int, 0)
-    );
-  }
+  });
+}
 
-  void runLaterInMainThread(std::function<void()> callback) {
-    runLater(qApp->thread(), callback);
-  }
+void
+runLater(QObject* parent, std::function<void()> callback) {
+#ifdef DEBUG_RUN_LATER
+  O_DEBUG("Run later on thread" << thread);
+#endif
+  QMetaObject::invokeMethod(parent, std::move(callback), Qt::QueuedConnection);
+}
 
-  void runInEventLoop(std::function<void(std::function<void()>)> callback) {
-    QEventLoop loop;
-    QTimer timer;
-    O_DEBUG("Running in event loop");
-    QObject::connect(&timer, &QTimer::timeout, qApp, [&loop, &timer, callback] {
-      if (!loop.isRunning()) {
-        return;
-      }
-      timer.stop();
-      callback([&loop] {
-        loop.quit();
-        O_DEBUG("Finished running in event loop");
-      });
+void
+runLaterInMainThread(std::function<void()> callback) {
+  runLater(qApp->thread(), callback);
+}
+
+void
+runInEventLoop(std::function<void(std::function<void()>)> callback) {
+  QEventLoop loop;
+  QTimer timer;
+  O_DEBUG("Running in event loop");
+  QObject::connect(&timer, &QTimer::timeout, qApp, [&loop, &timer, callback] {
+    if (!loop.isRunning()) {
+      return;
+    }
+    timer.stop();
+    callback([&loop] {
+      loop.quit();
+      O_DEBUG("Finished running in event loop");
     });
-    timer.start(0);
-    loop.exec();
-  }
+  });
+  timer.start(0);
+  loop.exec();
+}
 } // namespace Oxide
