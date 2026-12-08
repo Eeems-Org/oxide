@@ -29,7 +29,7 @@ Placing an **Application**'s files (binary, registration JSON, icons) on the fil
 _Avoid_: app install, deployment
 
 **Application Lifecycle Scripts**:
-Optional scripts specified in the **Application Registration** (`onPause`, `onResume`, `onStop`). **Tarnish** invokes them at the corresponding lifecycle transitions: `onPause` before pausing (for both **Foreground** and **Backgroundable** apps), `onResume` before resuming, `onStop` before termination. Run as separate child processes. **Blocking**: Tarnish waits for each script to complete (with a timeout) before proceeding.
+Optional scripts specified in the **Application Registration** under `events.pause`, `events.resume`, and `events.stop` (mapping to the corresponding D-Bus properties). **Tarnish** invokes them at the corresponding lifecycle transitions: `events.pause` before pausing (for both **Foreground** and **Backgroundable** apps), `events.resume` before resuming, `events.stop` before termination. `events.pause` and `events.resume` run via `system()`; `events.stop` runs via `QProcess::execute()`. **No timeout** — a stalled script blocks the lifecycle transition indefinitely.
 _Avoid_: lifecycle hooks, pause/resume scripts
 
 **Application Registration**:
@@ -37,7 +37,7 @@ A JSON file (conventionally in `/home/root/.local/share/applications/`) describi
 _Avoid_: desktop file, manifest, app descriptor
 
 **Application State**:
-Per-application state: `Inactive` (not running), `InForeground` (running with focus), `InBackground` (running without focus), `Paused` (suspended via SIGUSR1 handshake). Tracked in **Apps** `runningApplications` (InForeground + InBackground) vs `pausedApplications` (Paused).
+Per-application state: `Inactive` (not running), `InForeground` (running with focus), `InBackground` (running without focus), `Paused` (suspended via SIGUSR2 handshake; if the app fails to acknowledge within the timeout, Tarnish sends SIGSTOP to pause it). Tracked in **Apps** `runningApplications` (InForeground + InBackground) vs `pausedApplications` (Paused).
 _Avoid_: app status, process state
 
 **Application Type**:
@@ -45,7 +45,7 @@ One of `Foreground` (only runs in foreground, one at a time), `Background` (only
 _Avoid_: app mode, run type
 
 **Auto-Start Application**:
-An **Application** with `autoStart = true` in its registration. **Tarnish** launches all such apps at boot (multiple allowed). The **Startup Application** is a single designated app launched after the lockscreen.
+An **Application** with the `autoStart` flag in its registration's `flags` array (checked via `Application::autoStart()`). **Tarnish** launches all such apps at boot (multiple allowed). The **Startup Application** is a single designated app launched after the lockscreen.
 _Avoid_: autostart app
 
 **Background Application**:
@@ -53,7 +53,7 @@ An **Application** of type `Background`; runs without UI focus and can persist a
 _Avoid_: daemon, service
 
 **Backgroundable Application**:
-An **Application** of type `Backgroundable`; can be moved between foreground and background. The move is initiated by **Tarnish** via a `SIGUSR1` (background) / `SIGUSR2` (foreground) handshake: Tarnish sends the signal, the app must acknowledge by sending the same signal back. If no acknowledgement, Tarnish force-backgrounds the app by stopping it.
+An **Application** of type `Backgroundable`; can be moved between foreground and background. The move is initiated by **Tarnish** via a `SIGUSR2` (background) / `SIGUSR1` (foreground) handshake: Tarnish sends the signal, the app must acknowledge by sending the same signal back. If no acknowledgement within timeout, Tarnish force-pauses the app by sending `SIGSTOP`.
 _Avoid_: flexible app
 
 **Blight**:
@@ -61,7 +61,7 @@ Codename for the display server executable/folder. Runs as root via systemd, sta
 _Avoid_: display server (too generic), compositor (the interface name)
 
 **Config Migration**:
-One-time migration from legacy `oxide.conf` files (`/home/root/.config/oxide.conf`, `/opt/etc/oxide.conf`, `/etc/oxide.conf`, INI format) to **Shared Settings** on first `Controller` construction. Migrates `columns` and `autoStartApplication`. Idempotent — safe to run multiple times. Old files deleted after successful migration.
+One-time migration from legacy `oxide.conf` files (`/home/root/.config/oxide.conf`, `/opt/etc/oxide.conf`, `/etc/oxide.conf`, INI format) to **Shared Settings** on first `Controller` construction. Migrates `columns` and `autoStartApplication`. Settings writes and file removal are unchecked; not unconditionally idempotent. Legacy files are not guaranteed deleted after migration; a later `Controller` construction may reread them and overwrite newer settings if removal failed.
 _Avoid_: settings migration, oxide.conf migration
 
 **Current Application**:
@@ -89,7 +89,7 @@ An **Application** of type `Foreground`; only one can be active at a time. The *
 _Avoid_: front app, active app
 
 **Frontlight**:
-The e-ink display's built-in illumination, controlled via `codes.eeems.oxide1.Frontlight` (brightness 0–100, `extraBrightness` boolean for high-brightness mode). No color temperature control. `Power` exposes convenience properties. Settings persisted in **Shared Settings**/**Device Settings**. No auto-brightness.
+The e-ink display's built-in illumination, controlled via `codes.eeems.oxide1.Frontlight` (brightness 0–100, `extraBrightness` boolean for high-brightness mode). No color temperature control. Settings persisted in **Shared Settings**/**Device Settings**. No auto-brightness.
 _Avoid_: backlight, light
 
 **General (API Broker)**:
@@ -113,7 +113,7 @@ The **Default Application** shown when the device is locked (`lockscreenApplicat
 _Avoid_: lock app, locker
 
 **Lockscreen Integration Flow**:
-On resume, if `System.lockOnSuspend = true`, **Tarnish** launches the **Lockscreen Application** before returning focus to the previous foreground app. The lockscreen handles authentication, then signals **Tarnish** to unlock (or **Tarnish** times out and unlocks automatically).
+On resume, if `System.lockOnSuspend = true`, **Tarnish** launches the **Lockscreen Application** before returning focus to the previous foreground app. **Tarnish**'s `SystemAPI::lockTimeout()` brings the lockscreen forward; the lockscreen returns to the previous application only after a successful PIN check.
 _Avoid_: lock flow, suspend resume lock
 
 **Notification**:
@@ -129,7 +129,7 @@ A string identifier granted to an **Application** (e.g., `network`, `bluetooth`)
 _Avoid_: capability, privilege
 
 **Power**:
-The D-Bus interface `codes.eeems.oxide1.Power` (provided by **Tarnish**) exposing battery state (level, charging, temperature), charger state, and frontlight control. Emits `batteryWarning` (low threshold, ~15%) and `batteryAlert` (critical threshold, ~5%) — thresholds from Linux kernel sysfs power supply attributes. **Tarnish** auto-suspends on critical battery if not inhibited.
+The D-Bus interface `codes.eeems.oxide1.Power` (provided by **Tarnish**) exposing battery state (level, charging, temperature), charger state. Emits `batteryWarning` (missing battery information or a status/health warning) and `batteryAlert` (health or temperature alert). **Tarnish** auto-suspends on critical battery if not inhibited.
 _Avoid_: battery service, power manager
 
 **Previous Applications**:
