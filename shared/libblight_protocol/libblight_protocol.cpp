@@ -646,6 +646,15 @@ blight_send_message(
     errno = EBADF;
     return -errno;
   }
+  if (size && data == nullptr) {
+    _WARN("[blight_send_message] Data missing when size is not zero");
+    errno = EINVAL;
+    return -errno;
+  }
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) {
+    return -errno;
+  }
   socket->set_writable(true);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
@@ -660,21 +669,14 @@ blight_send_message(
       timeout = 0;
     }
   }
-  if (size && data == nullptr) {
-    _WARN("[blight_send_message] Data missing when size is not zero");
-    errno = EINVAL;
-    return -errno;
-  }
-  int flags = fcntl(fd, F_GETFL);
-  if (flags < 0) {
-    return -errno;
-  }
   if (!(flags & O_NONBLOCK)) {
     if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
+      ack->done = true;
       errno = EPIPE;
       return -errno;
     }
   } else if (!(socket->poll(POLLOUT) & POLLOUT)) {
+    ack->done = true;
     errno = EAGAIN;
     return -errno;
   }
@@ -684,12 +686,15 @@ blight_send_message(
         reinterpret_cast<blight_data_t>(&header),
         sizeof(blight_header_t)
       )) {
+    int e = errno;
     _WARN(
       "[blight_send_message] Failed to write connection message "
       "header: "
       "%s",
-      std::strerror(errno)
+      std::strerror(e)
     );
+    ack->done = true;
+    errno = e;
     return -errno;
   }
   if (size) {
@@ -698,11 +703,14 @@ blight_send_message(
       return -errno;
     }
     if (!full_write(socket, data, size)) {
+      auto e = errno;
       _WARN(
         "[blight_send_message] Failed to write connection message "
         "data: %s",
-        std::strerror(errno)
+        std::strerror(e)
       );
+      ack->done = true;
+      errno = e;
       return -errno;
     }
   }
@@ -710,6 +718,7 @@ blight_send_message(
     return 0;
   }
   if (!ack->wait(timeout)) {
+    ack->done = true;
     errno = ETIMEDOUT;
     return -errno;
   }
@@ -1108,6 +1117,15 @@ connection_thread(
         blight_message_deref(message); // Free the message after use
         waiting.erase(ackid);
       }
+    }
+    auto iter = waiting.begin();
+    while (iter != waiting.end()) {
+      auto& ack = *iter;
+      if (!ack->done) {
+        iter++;
+        continue;
+      }
+      iter = waiting.erase(iter);
     }
     blight_message_t* message;
     int res = blight_message_from_socket(dfd, &message);

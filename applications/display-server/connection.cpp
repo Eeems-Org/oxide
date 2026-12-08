@@ -876,13 +876,13 @@ Connection::message(Blight::message_ptr_t message) {
     }
     case Blight::MessageType::Focus: {
       C_DEBUG("Focus requested");
-      Oxide::dispatchToMainThread([this]() {
+      Oxide::runLaterInMainThread([this]() {
         auto connection = dbusInterface->getConnection(this);
         if (connection != nullptr) {
           dbusInterface->setFocus(connection);
         }
+        ack(message, 0, nullptr);
       });
-      ack(message, 0, nullptr);
       break;
     }
     case Blight::MessageType::GhostControl: {
