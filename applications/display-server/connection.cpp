@@ -633,7 +633,11 @@ Connection::message(Blight::message_ptr_t message) {
         repaint.mode,
         repaint.marker,
         false,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, self = QPointer<Connection>(this)] {
+          if (!self.isNull()) {
+            self->ack(message, 0, nullptr);
+          }
+        }
       );
 #else
       Oxide::dispatchToMainThread([this, message, surface, rect]() {
@@ -684,7 +688,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, self = QPointer<Connection>(this)] {
+          if (!self.isNull()) {
+            self->ack(message, 0, nullptr);
+          }
+        }
       );
 #else
       ack(message, 0, nullptr);
@@ -797,7 +805,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         false,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, self = QPointer<Connection>(this)] {
+          if (!self.isNull()) {
+            self->ack(message, 0, nullptr);
+          }
+        }
       );
 #else
       ack(message, 0, nullptr);
@@ -827,7 +839,11 @@ Connection::message(Blight::message_ptr_t message) {
         Blight::UpdateMode::PartialUpdate,
         message->header.ackid,
         true,
-        [message, this] { ack(message, 0, nullptr); }
+        [message, self = QPointer<Connection>(this)] {
+          if (!self.isNull()) {
+            self->ack(message, 0, nullptr);
+          }
+        }
       );
 #else
       ack(message, 0, nullptr);

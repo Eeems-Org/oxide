@@ -271,6 +271,9 @@ test_RingSocket::test_read_write_pair() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_small() {
+  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+    QSKIP("Speed tests skipped");
+  }
   RUN_SPEED_TEST(Small, 256);
   RUN_SPEED_TEST(Medium, 1024);
   RUN_SPEED_TEST(Large, 4096);
@@ -278,6 +281,9 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed_small() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_medium() {
+  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+    QSKIP("Speed tests skipped");
+  }
   RUN_SPEED_TEST(Small, 256);
   RUN_SPEED_TEST(Medium, 1024);
   RUN_SPEED_TEST(Large, 4096);
@@ -285,6 +291,9 @@ test_RingSocket::test_ringsocket_vs_socketpair_speed_medium() {
 
 void
 test_RingSocket::test_ringsocket_vs_socketpair_speed_large() {
+  if (getenv("SKIP_SPEED_TEST") != nullptr) {
+    QSKIP("Speed tests skipped");
+  }
   RUN_SPEED_TEST(Small, 256);
   RUN_SPEED_TEST(Medium, 1024);
   RUN_SPEED_TEST(Large, 4096);
