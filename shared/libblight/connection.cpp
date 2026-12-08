@@ -1,5 +1,6 @@
 #include "connection.h"
 
+#include <libblight_protocol/socket.h>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/prctl.h>
@@ -77,11 +78,7 @@ namespace Blight {
 
   Connection::Connection(int fd)
     : m_fd(([fd]() {
-      int dfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-      int flags = fcntl(dfd, F_GETFL);
-      if (flags >= 0) {
-        fcntl(dfd, F_SETFL, flags | O_NONBLOCK);
-      }
+      int dfd = blight_dup(fd);
       if (blight_service_attach(dfd) != 0) {
         auto e = errno;
         ::close(dfd);
@@ -220,6 +217,8 @@ namespace Blight {
       case MessageType::Ack:
         // Clear the ackid so that it will not block on wait
         ack->ackid = 0;
+        break;
+      default:
         break;
     }
     return ack;
@@ -426,6 +425,7 @@ namespace Blight {
       .height = info->height,
       .stride = info->stride,
       .format = info->format,
+      .scale = 1.0,
       .data = nullptr,
       .uuid = "",
       .surface = identifier

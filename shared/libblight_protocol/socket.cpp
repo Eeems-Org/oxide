@@ -1,8 +1,14 @@
 #include "socket.h"
 
 #include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <linux/kcmp.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include "_debug.h"
 
@@ -230,6 +236,38 @@ namespace BlightProtocol {
   bool wait_for_read(int fd, int timeout) {
     return wait_for(fd, timeout, POLLIN);
   }
+  int dup_fd(int fd) {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) {
+      return -1;
+    }
+    int acc_mode = flags & O_ACCMODE;
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    int new_fd = open(path, acc_mode);
+    return new_fd;
+  }
+  int fd_compare(int fd1, int fd2) {
+    if (fd1 == fd2) {
+      return 0;
+    }
+    pid_t pid = getpid();
+    int res = syscall(SYS_kcmp, pid, pid, KCMP_FILE, fd1, fd2);
+    if (res == -1 && errno != ENOSYS) {
+      return -2;
+    }
+    if (res == 0) {
+      return 0;
+    }
+    struct stat st1, st2;
+    if (fstat(fd1, &st1) != 0 || fstat(fd2, &st2) != 0) {
+      return -2;
+    }
+    if (st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino) {
+      return 0;
+    }
+    return -1;
+  }
 } // namespace BlightProtocol
 
 extern "C" {
@@ -281,5 +319,13 @@ blight_wait_for_read(int fd, int timeout) {
     return 0;
   }
   return -errno;
+}
+int
+blight_dup(int fd) {
+  return BlightProtocol::dup_fd(fd);
+}
+int
+blight_fd_compare(int fd1, int fd2) {
+  return BlightProtocol::fd_compare(fd1, fd2);
 }
 }

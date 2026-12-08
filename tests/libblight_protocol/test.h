@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libblight_protocol.h>
+#include <libblight_protocol/socket.h>
 
 #ifdef __cplusplus
 extern "C" {

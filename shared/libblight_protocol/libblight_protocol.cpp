@@ -24,6 +24,7 @@
 #include "_debug.h"
 #include "ringbuffer.h"
 #include "ringsocket.h"
+#include "socket.h"
 
 using namespace std::chrono_literals;
 
@@ -182,6 +183,7 @@ blight_service_available(blight_bus* bus) {
 }
 
 static std::shared_mutex socketsMutex;
+static std::map<int, int> socketAliases;
 static std::map<int, std::shared_ptr<DuplexRingSocket>> sockets;
 
 int
@@ -257,6 +259,15 @@ blight_service_attach(int fd) {
   if (sockets.contains(fd)) {
     return 0;
   }
+  if (socketAliases.contains(fd)) {
+    return 0;
+  }
+  for (auto const& [_fd, _] : sockets) {
+    if (BlightProtocol::fd_compare(fd, _fd) >= 0) {
+      socketAliases[fd] = _fd;
+      return 0;
+    }
+  }
   auto socket = DuplexRingSocket::fromMemory(fd, true, PacketSize::Small);
   if (socket == nullptr) {
     return -errno;
@@ -270,11 +281,20 @@ blight_service_deref(int fd) {
   {
     std::unique_lock lock(socketsMutex);
     UNUSED(lock);
-    if (!sockets.contains(fd)) {
-      return;
+    if (socketAliases.contains(fd)) {
+      socketAliases.erase(fd);
     }
-    socket = std::move(sockets[fd]);
-    sockets.erase(fd);
+    for (auto it = socketAliases.begin(); it != socketAliases.end();) {
+      if (it->second == fd) {
+        it = socketAliases.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (sockets.contains(fd)) {
+      socket = std::move(sockets[fd]);
+      sockets.erase(fd);
+    }
   }
   close(fd);
 }
@@ -413,20 +433,33 @@ full_read(
   return true;
 }
 
+std::shared_ptr<RingSocket>
+get_socket(int fd, int index) {
+  std::shared_lock lock(socketsMutex);
+  UNUSED(lock);
+  if (socketAliases.contains(fd)) {
+    fd = socketAliases[fd];
+  }
+  if (!sockets.contains(fd)) {
+    errno = EBADF;
+    return nullptr;
+  }
+  return sockets[fd]->get(index);
+}
+
 int
 blight_message_from_socket(int fd, blight_message_t** message) {
-  std::shared_ptr<RingSocket> socket;
-  {
-    std::shared_lock lock(socketsMutex);
-    UNUSED(lock);
-    if (!sockets.contains(fd)) {
-      errno = EBADF;
-      return -errno;
-    }
-    socket = sockets[fd]->get(1);
-    socket->set_writable(false);
+  std::shared_ptr<RingSocket> socket = get_socket(fd, 1);
+  if (socket == nullptr) {
+    errno = EBADF;
+    return -errno;
   }
-  if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
+  socket->set_writable(false);
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) {
+    return -errno;
+  }
+  if (!(flags & O_NONBLOCK)) {
     if (!(socket->poll(POLLIN, 0) & POLLIN)) {
       errno = EPIPE;
       return -errno;
@@ -608,17 +641,12 @@ blight_send_message(
   int timeout,
   blight_data_t* response
 ) {
-  std::shared_ptr<RingSocket> socket;
-  {
-    std::shared_lock lock(socketsMutex);
-    UNUSED(lock);
-    if (!sockets.contains(fd)) {
-      errno = EBADF;
-      return -errno;
-    }
-    socket = sockets[fd]->get(0);
-    socket->set_writable(true);
+  std::shared_ptr<RingSocket> socket = get_socket(fd, 0);
+  if (socket == nullptr) {
+    errno = EBADF;
+    return -errno;
   }
+  socket->set_writable(true);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
   {
@@ -637,7 +665,11 @@ blight_send_message(
     errno = EINVAL;
     return -errno;
   }
-  if (!(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) {
+    return -errno;
+  }
+  if (!(flags & O_NONBLOCK)) {
     if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
       errno = EPIPE;
       return -errno;
@@ -1027,6 +1059,13 @@ connection_thread(
     UNUSED(lock);
     ackQueues[fd] = &queue;
   }
+  int dfd = blight_dup(fd);
+  if (dfd < 0) {
+    _WARN("[connection_thread] Failed to dup fd: %s", std::strerror(errno));
+    dfd = fd;
+  } else {
+    blight_service_attach(dfd);
+  }
   {
     std::lock_guard lock(mutex);
     UNUSED(lock);
@@ -1071,7 +1110,7 @@ connection_thread(
       }
     }
     blight_message_t* message;
-    int res = blight_message_from_socket(fd, &message);
+    int res = blight_message_from_socket(dfd, &message);
     if (res < 0) {
       if (errno == EAGAIN) {
         continue;

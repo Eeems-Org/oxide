@@ -1,7 +1,8 @@
 #include <assert.h>
 #include <errno.h>
-#include <libblight_protocol/socket.h>
+#include <fcntl.h>
 #include <linux/input.h>
+#include <linux/kcmp.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -124,6 +126,137 @@ test_blight_message_from_socket_rejects_zero_data() {
   }
 
   test_ring_socket_close(fd);
+}
+void
+test_blight_dup_flags_independent() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  assert(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) != 0);
+
+  int fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  int flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) == 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) != 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+
+  fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) == 0);
+
+  assert(fcntl(fd2, F_SETFL, flags2 | O_NONBLOCK) == 0);
+
+  flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) != 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+}
+void
+test_blight_fd_compare() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int res = blight_fd_compare(fd, fd);
+  assert(res == 0);
+
+  int fd2 = dup(fd);
+  assert(fd2 >= 0);
+
+  res = blight_fd_compare(fd, fd2);
+  assert(res == 0);
+
+  close(fd2);
+
+  fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  res = blight_fd_compare(fd, fd2);
+  assert(res == 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+}
+void
+test_blight_message_from_socket_nonblocking_returns_eagain() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+
+  blight_message_t* msg = NULL;
+  int res = blight_message_from_socket(fd, &msg);
+  assert(res < 0);
+  assert(errno == EAGAIN);
+  assert(msg == NULL);
+
+  test_ring_socket_close(fd);
+}
+void
+test_blight_message_from_socket_blocking_waits() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  int writer_res = 0;
+
+  void* writer_fn(void* arg) {
+    int* fd_ptr = (int*)arg;
+    blight_header_t header = {.type = Ping, .ackid = 1, .size = 0};
+    writer_res = test_ring_socket_write(*fd_ptr, &header, sizeof(header));
+    return NULL;
+  }
+
+  pthread_t writer;
+  assert(pthread_create(&writer, NULL, writer_fn, &fd) == 0);
+
+  blight_message_t* msg = NULL;
+  int res = blight_message_from_socket(fd, &msg);
+  assert(res == 0);
+  assert(msg != NULL);
+  assert(msg->header.type == Ping);
+  assert(msg->header.ackid == 1);
+  blight_message_deref(msg);
+
+  test_ring_socket_close(fd);
+  pthread_join(writer, NULL);
+  assert(writer_res == 0);
 }
 void
 test_blight_message_from_data_rejects_zero_data() {
@@ -641,6 +774,10 @@ test_c() {
   TEST(test_blight_header_from_data, true);
   TEST(test_blight_message_from_data, true);
   TEST(test_blight_message_from_socket_rejects_zero_data, true);
+  TEST(test_blight_dup_flags_independent, true);
+  TEST(test_blight_fd_compare, true);
+  TEST(test_blight_message_from_socket_nonblocking_returns_eagain, true);
+  TEST(test_blight_message_from_socket_blocking_waits, true);
   TEST(test_blight_message_from_data_rejects_zero_data, true);
   TEST(test_blight_bus_connect_system, true);
   TEST(test_blight_service_available, bus != NULL);

@@ -78,6 +78,7 @@ extern "C" void
 test_ring_socket_close(int fd) {
   std::lock_guard<std::mutex> lock(socketsMutex);
   sockets.erase(fd);
+  blight_service_deref(fd);
 }
 
 int
