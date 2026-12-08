@@ -718,7 +718,6 @@ blight_send_message(
     return 0;
   }
   if (!ack->wait(timeout)) {
-    ack->done = true;
     errno = ETIMEDOUT;
     return -errno;
   }
