@@ -203,10 +203,6 @@ namespace BlightProtocol {
 #define readBuffer(P, Q)                                                       \
   {                                                                            \
     auto _buffer = reinterpret_cast<RingBuffer<Packet<P>, Q>*>(buffer.get());  \
-    if (_buffer->empty() && total_read > 0) {                                  \
-      errno = 0;                                                               \
-      return static_cast<ssize_t>(total_read);                                 \
-    }                                                                          \
     auto maybe = blocking ? _buffer->wait_for_values() : _buffer->take();      \
     if (!maybe.has_value()) {                                                  \
       if (total_read == 0) {                                                   \
@@ -244,9 +240,20 @@ namespace BlightProtocol {
 
   ssize_t RingSocket::read(void* buf, size_t count) {
     std::shared_ptr<void> buffer = this->buffer;
-    if (buffer == nullptr || unread.size() == 0 && is_closed()) {
+    if (buffer == nullptr) {
       errno = EPIPE;
       return -1;
+    }
+    if (unread.size() == 0 && is_closed()) {
+      auto base = this->base();
+      if (base == nullptr) {
+        errno = EPIPE;
+        return -1;
+      }
+      if (base->empty()) {
+        errno = 0;
+        return 0;
+      }
     }
     if (writable) {
       errno = EBADF;
@@ -277,6 +284,11 @@ namespace BlightProtocol {
     }
     bool blocking = is_blocking();
     while (total_read < count && !is_closed()) {
+      auto base = this->base();
+      if ((base == nullptr || base->empty()) && total_read > 0) {
+        errno = 0;
+        return static_cast<ssize_t>(total_read);
+      }
       switch (this->size) {
         case Small:
           readBuffer(256, 256);
