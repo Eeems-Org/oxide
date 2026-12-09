@@ -17,6 +17,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <vector>
+
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QPointer>
@@ -149,11 +151,108 @@ ReadThread::run() {
   }
 }
 
+FlushThread::FlushThread(
+  SegmentedRingBuffer& staging,
+  std::atomic<bool>& flushBusy,
+  std::shared_ptr<BlightProtocol::DuplexRingSocket> socket,
+  QPointer<Connection> connection
+)
+  : m_staging{staging}
+  , m_flushBusy{flushBusy}
+  , m_socket{socket}
+  , m_connection{connection} {}
+
+void
+FlushThread::stop() {
+  m_stop = true;
+  m_staging.interrupt();
+  if (!wait(500)) {
+    O_WARNING("FlushThread did not exit in time, terminating");
+    terminate();
+    wait();
+  }
+}
+
+void
+FlushThread::run() {
+  auto socket = m_socket != nullptr ? m_socket->get(1) : nullptr;
+  if (socket == nullptr) {
+    return;
+  }
+
+  while (!m_stop) {
+    if (m_connection.isNull()) {
+      break;
+    }
+
+    m_flushBusy.store(true, std::memory_order_release);
+    struct BusyReset {
+      std::atomic<bool>& busy;
+      ~BusyReset() { busy.store(false, std::memory_order_release); }
+    } busyReset{m_flushBusy};
+
+    Blight::header_t header{};
+    if (m_staging.read(&header, sizeof(header)) == 0) {
+      break;
+    }
+
+    std::unique_ptr<unsigned char[]> payload;
+    if (header.size > 0) {
+      try {
+        payload = std::make_unique<unsigned char[]>(header.size);
+      } catch (const std::bad_alloc&) {
+        O_WARNING(
+          "Not enough memory to drain " << header.size << " staged bytes"
+        );
+        break;
+      }
+      if (m_staging.read(payload.get(), header.size) == 0) {
+        break;
+      }
+    }
+
+    if (m_stop) {
+      break;
+    }
+
+    const int revents = socket->poll(POLLOUT, 500);
+    if (revents & POLLHUP) {
+      O_WARNING("Socket closed while draining staging buffer");
+      break;
+    }
+    if (!(revents & POLLOUT)) {
+      continue;
+    }
+
+    if (
+      socket->write(
+        reinterpret_cast<Blight::data_t>(&header), sizeof(header)
+      ) != sizeof(header)
+    ) {
+      O_WARNING("Failed to drain staged header:" << strerror(errno));
+      break;
+    }
+    if (header.size > 0) {
+      if (
+        socket->write(
+          reinterpret_cast<Blight::data_t>(payload.get()), header.size
+        ) != header.size
+      ) {
+        O_WARNING(
+          "Failed to drain staged payload of " << header.size
+                                               << " bytes: " << strerror(errno)
+        );
+        break;
+      }
+    }
+  }
+}
+
 Connection::Connection(pid_t pid, pid_t pgid)
   : QObject()
   , m_pid{pid}
   , m_pgid{pgid}
-  , m_closed{false}
+  , m_closed{ATOMIC_FLAG_INIT}
   , pingId{0}
   , m_surfaceId{0} {
   m_pidFd = pidfd_open(m_pid, 0);
@@ -173,6 +272,13 @@ Connection::Connection(pid_t pid, pid_t pgid)
     m_buffer->get(1)->set_writable(true);
     m_notifier = new ReadThread(m_buffer->get(0), this);
     m_notifier->start();
+    connect(
+      this,
+      &Connection::staged,
+      this,
+      &Connection::startFlushThread,
+      Qt::QueuedConnection
+    );
   }
 
   m_pingTimer.setParent(this);
@@ -204,9 +310,13 @@ Connection::~Connection() {
     m_notifier = nullptr;
     delete notifier;
   }
+  if (m_flush != nullptr) {
+    auto* flush = m_flush;
+    m_flush = nullptr;
+    delete flush;
+  }
   for (auto& [device, buf] : m_inputBuffers) {
     if (buf.buffer != nullptr) {
-      buf.buffer->interrupt();
       buf.buffer->interrupt();
       munmap(buf.buffer, sizeof(Blight::EvdevRingBuffer));
       buf.buffer = nullptr;
@@ -369,6 +479,9 @@ Connection::close() {
       m_notifier->terminate();
       m_notifier->wait();
     }
+  }
+  if (m_flush != nullptr) {
+    m_flush->stop();
   }
   QList<std::shared_ptr<Surface>> allSurfaces;
   {
@@ -988,26 +1101,94 @@ Connection::ping() {
   }
 }
 
+void
+Connection::startFlushThread() {
+  if (m_buffer == nullptr || m_closed.test()) {
+    return;
+  }
+  auto socket = m_buffer->get(1);
+  if (socket == nullptr) {
+    return;
+  }
+  if (m_flush != nullptr) {
+    return;
+  }
+  FlushThread* flush = new FlushThread(staging, m_flushBusy, m_buffer, this);
+  connect(flush, &QThread::finished, this, [this, flush]() {
+    m_flush = nullptr;
+    flush->deleteLater();
+    if (!staging.empty()) {
+      startFlushThread();
+    }
+  });
+  m_flush = flush;
+  flush->start();
+}
+
 bool
 Connection::send(Blight::header_t header, Blight::data_t data, ssize_t size) {
   if (m_buffer == nullptr) {
+    return false;
+  }
+  if (m_closed.test()) {
     return false;
   }
   auto socket = m_buffer->get(1);
   if (socket == nullptr) {
     return false;
   }
-  if (
-    socket->write(
-      reinterpret_cast<Blight::data_t>(&header), sizeof(Blight::header_t)
-    ) != sizeof(Blight::header_t)
-  ) {
-    C_WARNING("Failed to write message header:" << strerror(errno));
-    return false;
+
+  std::vector<uint8_t> frame(
+    sizeof(Blight::header_t) + (data != nullptr && size > 0 ? size : 0)
+  );
+  std::memcpy(frame.data(), &header, sizeof(Blight::header_t));
+  if (data != nullptr && size > 0) {
+    std::memcpy(frame.data() + sizeof(Blight::header_t), data, size);
   }
-  if (data != nullptr && size && socket->write(data, size) != size) {
-    C_WARNING("Failed to write message data:" << strerror(errno));
-    return false;
+  const size_t frameSize = frame.size();
+
+  bool forceClose = false;
+
+  {
+    std::lock_guard<std::mutex> send(m_sendMutex);
+
+    const bool hasRoom = (socket->poll(POLLOUT) & POLLOUT) != 0;
+
+    if (
+      !staging.empty() || m_flushBusy.load(std::memory_order_acquire) ||
+      !hasRoom
+    ) {
+      if (!staging.write(frame.data(), frameSize)) {
+        C_WARNING(
+          "Staging buffer full ("
+          << staging.size() << " bytes staged, " << frameSize
+          << " byte frame refused, cap " << SegmentedRingBuffer::MAX_BYTES
+          << " bytes), force-closing connection " << id()
+        );
+        forceClose = true;
+      } else {
+        emit staged();
+        return true;
+      }
+    } else {
+      if (
+        socket->write(
+          reinterpret_cast<Blight::data_t>(&header), sizeof(Blight::header_t)
+        ) != sizeof(Blight::header_t)
+      ) {
+        C_WARNING("Failed to write message header:" << strerror(errno));
+        return false;
+      }
+      if (data != nullptr && size && socket->write(data, size) != size) {
+        C_WARNING("Failed to write message data:" << strerror(errno));
+        return false;
+      }
+      return true;
+    }
   }
-  return true;
+
+  if (forceClose) {
+    close();
+  }
+  return false;
 }

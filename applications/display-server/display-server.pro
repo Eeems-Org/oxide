@@ -24,6 +24,7 @@ SOURCES += \
     evdevhandler.cpp \
     guithread.cpp \
     main.cpp \
+    segmentedringbuffer.cpp \
     surface.cpp \
     surfacewidget.cpp
 
@@ -60,6 +61,7 @@ HEADERS += \
     evdevdevice.h \
     evdevhandler.h \
     guithread.h \
+    segmentedringbuffer.h \
     surface.h \
     surfacewidget.h
 

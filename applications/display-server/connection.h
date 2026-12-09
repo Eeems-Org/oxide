@@ -5,6 +5,8 @@
 #include <libblight_protocol/ringsocket.h>
 #include <linux/input.h>
 
+#include "segmentedringbuffer.h"
+
 #include <QFile>
 #include <QImage>
 #include <QList>
@@ -19,6 +21,7 @@
 #include <QTimer>
 #include <QWaitCondition>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -34,6 +37,8 @@ struct DeviceInputBuffer {
 };
 
 class Connection;
+
+class FlushThread;
 
 class ReadThread : public QThread {
   Q_OBJECT
@@ -51,6 +56,30 @@ protected:
 
 private:
   std::shared_ptr<BlightProtocol::RingSocket> m_socket;
+  QPointer<Connection> m_connection;
+  std::atomic<bool> m_stop{false};
+};
+
+class FlushThread : public QThread {
+  Q_OBJECT
+
+public:
+  FlushThread(
+    SegmentedRingBuffer& staging,
+    std::atomic<bool>& flushBusy,
+    std::shared_ptr<BlightProtocol::DuplexRingSocket> socket,
+    QPointer<Connection> connection
+  );
+
+  void stop();
+
+protected:
+  void run();
+
+private:
+  SegmentedRingBuffer& m_staging;
+  std::atomic<bool>& m_flushBusy;
+  std::shared_ptr<BlightProtocol::DuplexRingSocket> m_socket;
   QPointer<Connection> m_connection;
   std::atomic<bool> m_stop{false};
 };
@@ -97,6 +126,7 @@ public:
 signals:
   void finished();
   void focused();
+  void staged();
 
 public slots:
   void close();
@@ -118,7 +148,11 @@ private:
   QReadWriteLock surfacesLock;
   std::map<Blight::surface_id_t, std::shared_ptr<Surface>> surfaces;
   std::map<unsigned short, DeviceInputBuffer> m_inputBuffers;
-  std::atomic_flag m_closed;
+  std::atomic_flag m_closed = ATOMIC_FLAG_INIT;
+  SegmentedRingBuffer staging;
+  std::atomic<bool> m_flushBusy{false};
+  std::mutex m_sendMutex;
+  FlushThread* m_flush = nullptr;
   QTimer m_notRespondingTimer;
   QTimer m_pingTimer;
   std::atomic_uint pingId;
@@ -132,4 +166,5 @@ private:
     std::function<void()> callback = nullptr
   );
   bool send(Blight::header_t header, Blight::data_t data, ssize_t size);
+  void startFlushThread();
 };
