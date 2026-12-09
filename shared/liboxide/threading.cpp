@@ -47,7 +47,11 @@ namespace Oxide {
   }
 
   void dispatchToMainThread(std::function<void()> callback) {
-    dispatchToThread(qApp, std::move(callback));
+    dispatchToThread(qApp->thread(), std::move(callback));
+  }
+
+  void invokeOnMainThread(std::function<void()> callback) {
+    invokeOnThread(qApp, std::move(callback));
   }
 
   void dispatchToThread(QThread* thread, std::function<void()> callback) {
@@ -58,15 +62,29 @@ namespace Oxide {
     // We are on a different thread
     Q_ASSERT(!QCoreApplication::startingUp());
     O_DEBUG("Dispatching to thread" << thread);
-    QObject object;
-    object.moveToThread(thread);
-    QMetaObject::invokeMethod(
-      &object, std::move(callback), Qt::BlockingQueuedConnection
+    QTimer* timer = new QTimer();
+    timer->setSingleShot(true);
+    timer->moveToThread(thread);
+    bool finished = false;
+    QObject::connect(
+      timer, &QTimer::timeout, thread, [callback, thread, &finished] {
+        Q_ASSERT(QThread::currentThread() == thread);
+        // This runs on the correct thread
+        callback();
+        finished = true;
+      }
     );
+    QMetaObject::invokeMethod(
+      timer, "start", Qt::BlockingQueuedConnection, Q_ARG(int, 0)
+    );
+    while (!finished) {
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    timer->deleteLater();
     O_DEBUG("Thread dispatch finished" << thread);
   }
 
-  void dispatchToThread(QObject* parent, std::function<void()> callback) {
+  void invokeOnThread(QObject* parent, std::function<void()> callback) {
     auto* thread = parent->thread();
     if (QThread::currentThread() == thread) {
       // Already on the correct thread

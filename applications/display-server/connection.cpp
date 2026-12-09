@@ -645,7 +645,7 @@ Connection::message(Blight::message_ptr_t message) {
         }
       );
 #else
-      Oxide::dispatchToMainThread([this, message, surface, rect]() {
+      Oxide::invokeOnMainThread([this, message, surface, rect]() {
         emit surface->update(rect);
       });
       ack(message, 0, nullptr);
@@ -671,7 +671,7 @@ Connection::message(Blight::message_ptr_t message) {
 #ifdef EPAPER
       auto rect = surface->geometry();
 #endif
-      Oxide::dispatchToMainThread([this, surface, move]() {
+      Oxide::invokeOnMainThread([this, surface, move]() {
         surface->move(move.x, move.y);
       });
 #ifdef EPAPER
@@ -747,7 +747,7 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      Oxide::dispatchToMainThread([this, surface]() {
+      Oxide::invokeOnMainThread([this, surface]() {
         dbusInterface->removeSurface(surface->id());
       });
 #ifdef EPAPER
@@ -796,7 +796,7 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      Oxide::dispatchToMainThread([this, surface]() {
+      Oxide::invokeOnMainThread([this, surface]() {
         surface->setVisible(true);
         surface->setZ(std::numeric_limits<int>::max());
         dbusInterface->sortZ();
@@ -831,7 +831,7 @@ Connection::message(Blight::message_ptr_t message) {
         ack(message, 0, nullptr);
         break;
       }
-      Oxide::dispatchToMainThread([this, surface]() {
+      Oxide::invokeOnMainThread([this, surface]() {
         surface->setVisible(false);
         dbusInterface->sortZ();
       });
@@ -881,7 +881,7 @@ Connection::message(Blight::message_ptr_t message) {
     }
     case Blight::MessageType::Focus: {
       C_DEBUG("Focus requested");
-      Oxide::dispatchToMainThread([this]() {
+      Oxide::invokeOnMainThread([this]() {
         auto connection = dbusInterface->getConnection(this);
         if (connection != nullptr) {
           dbusInterface->setFocus(connection);
