@@ -193,7 +193,14 @@ $(BUILD)/.nobackup: $(BUILD)
 $(BUILD)/$(BUILDNAME): $(BUILD)/.nobackup
 	mkdir -p $(BUILD)/$(BUILDNAME)
 
-$(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME)
+ifeq ($(strip $(shell cat $(BUILD)/$(BUILDNAME)/.features 2>/dev/null)),$(strip $(CONFIG)))
+else
+.PHONY: $(BUILD)/$(BUILDNAME)/.features
+endif
+$(BUILD)/$(BUILDNAME)/.features:
+	printf '%s\n' '$(CONFIG)' > $(BUILD)/$(BUILDNAME)/.features
+
+$(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME) $(BUILD)/$(BUILDNAME)/.features
 	cd $(BUILD)/$(BUILDNAME) && qmake -r $(CONFIG) $(CURDIR)
 
 $(BUILD)/package:

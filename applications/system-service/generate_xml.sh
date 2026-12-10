@@ -5,9 +5,11 @@ p() {
     echo "qdbuscpp2xml $1"
     target="../../interfaces/$(basename "$1" .h).xml"
     tmp="$(mktemp "${target}.XXXXXX")"
-    qdbuscpp2xml -A "$1" -o "$tmp"
+    trap 'rm -f "$tmp"' EXIT
+    qdbuscpp2xml -A "$1" -o "$tmp" || exit 1
     cmp -s "$tmp" "$target" || cp "$tmp" "$target"
     rm -f "$tmp"
+    trap - EXIT
 }
 
 p dbusservice.h

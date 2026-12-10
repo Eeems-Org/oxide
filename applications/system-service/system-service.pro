@@ -63,7 +63,7 @@ icons.files += ../../assets/opt/usr/share/icons/oxide/48x48/apps/xochitl.png
 icons.path = $$ICONS_INSTALL_PATH
 INSTALLS += icons
 
-system(bash -c 'tmp=$(mktemp -d) && cd "$tmp" && qdbusxml2cpp -N -p wpa_supplicant.h:wpa_supplicant.cpp "$$PWD/fi.w1.wpa_supplicant1.xml" && clang-format --fallback-style=mozilla -i wpa_supplicant.h wpa_supplicant.cpp && for f in wpa_supplicant.h wpa_supplicant.cpp; do cmp -s "$tmp/$f" "$$PWD/$f" || cp "$tmp/$f" "$$PWD/$f"; done; rm -rf "$tmp"')
+system(bash -c 'tmp=$(mktemp -d) && cd "$tmp" && qdbusxml2cpp -N -p wpa_supplicant.h:wpa_supplicant.cpp "$$PWD/fi.w1.wpa_supplicant1.xml" && (clang-format --fallback-style=mozilla -i wpa_supplicant.h wpa_supplicant.cpp || echo "warning: clang-format failed, copying unformatted files") && for f in wpa_supplicant.h wpa_supplicant.cpp; do cmp -s "$tmp/$f" "$$PWD/$f" || cp "$tmp/$f" "$$PWD/$f"; done; rm -rf "$tmp"')
 
 DBUS_INTERFACES += org.freedesktop.login1.xml
 

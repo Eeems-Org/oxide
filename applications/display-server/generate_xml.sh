@@ -5,9 +5,9 @@ p() {
     echo "qdbuscpp2xml $1 -> $2.xml"
     target="../../interfaces/$2.xml"
     tmp="$(mktemp "${target}.XXXXXX")"
-    qdbuscpp2xml -A "$1" -o "$tmp" -t "FrameBufferInfo=(iii)"
+    trap 'rm -f "$tmp"' EXIT
+    qdbuscpp2xml -A "$1" -o "$tmp" -t "FrameBufferInfo=(iii)" || exit 1
     cmp -s "$tmp" "$target" || cp "$tmp" "$target"
-    rm -f "$tmp"
 }
 
 p dbusinterface.h blight
