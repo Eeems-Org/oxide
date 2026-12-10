@@ -1,14 +1,17 @@
 #include <assert.h>
 #include <errno.h>
-#include <libblight_protocol/socket.h>
+#include <fcntl.h>
 #include <linux/input.h>
+#include <linux/kcmp.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -102,8 +105,8 @@ test_blight_message_from_data() {
 }
 void
 test_blight_message_from_socket_rejects_zero_data() {
-  int sv[2];
-  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
 
   for (int type = Repaint; type <= GhostControl; type++) {
     if (type == Ack || type == Ping || type == List || type == Focus) {
@@ -114,17 +117,165 @@ test_blight_message_from_socket_rejects_zero_data() {
     hdr.type = type;
     hdr.ackid = 1;
     hdr.size = 0;
-    assert(send(sv[0], &hdr, sizeof(hdr), 0) == sizeof(hdr));
+    assert(test_ring_socket_write(fd, &hdr, sizeof(hdr)) == sizeof(hdr));
 
     blight_message_t* msg = NULL;
-    int res = blight_message_from_socket(sv[1], &msg);
+    int res = blight_message_from_socket(fd, &msg);
     assert(res < 0);
     assert(errno == EBADMSG);
     assert(msg == NULL);
   }
 
-  close(sv[0]);
-  close(sv[1]);
+  test_ring_socket_close(fd);
+}
+void
+test_blight_dup_flags_independent() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  assert(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) != 0);
+
+  int fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  int flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) == 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) != 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+
+  fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) == 0);
+
+  assert(fcntl(fd2, F_SETFL, flags2 | O_NONBLOCK) == 0);
+
+  flags2 = fcntl(fd2, F_GETFL);
+  assert(flags2 >= 0);
+  assert((flags2 & O_NONBLOCK) != 0);
+
+  flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+}
+void
+test_blight_fd_compare() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int res = blight_fd_compare(fd, fd);
+  assert(res == 0);
+
+  int fd2 = dup(fd);
+  assert(fd2 >= 0);
+
+  res = blight_fd_compare(fd, fd2);
+  assert(res == 0);
+
+  close(fd2);
+
+  fd2 = blight_dup(fd);
+  assert(fd2 >= 0);
+
+  res = blight_fd_compare(fd, fd2);
+  assert(res == 0);
+
+  close(fd2);
+  test_ring_socket_close(fd);
+}
+void
+test_blight_message_from_socket_nonblocking_returns_eagain() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+
+  blight_message_t* msg = NULL;
+  int res = blight_message_from_socket(fd, &msg);
+  assert(res < 0);
+  assert(errno == EAGAIN);
+  assert(msg == NULL);
+
+  test_ring_socket_close(fd);
+}
+void
+short_sleep() {
+  struct timespec args;
+  args.tv_sec = 0;
+  args.tv_nsec = 100;
+  struct timespec res;
+  nanosleep(&args, &res);
+}
+void
+test_blight_message_from_socket_blocking_waits() {
+  int fd = create_test_connection_fd();
+  assert(fd > 0);
+
+  int flags = fcntl(fd, F_GETFL);
+  assert(flags >= 0);
+  assert((flags & O_NONBLOCK) == 0);
+
+  _Atomic bool ready = false;
+  int res = -1;
+  blight_message_t* msg = NULL;
+
+  void* reader_fn(void*) {
+    atomic_store(&ready, true);
+    res = blight_message_from_socket(fd, &msg);
+    return NULL;
+  }
+
+  pthread_t reader;
+  assert(pthread_create(&reader, NULL, reader_fn, NULL) == 0);
+
+  while (!atomic_load(&ready)) {
+    short_sleep();
+  }
+  assert(res == -1);
+  short_sleep();
+  short_sleep();
+  short_sleep();
+  assert(res == -1);
+
+  blight_header_t header = {.type = Ping, .ackid = 1, .size = 0};
+  assert(test_ring_socket_write(fd, &header, sizeof(header)) == sizeof(header));
+  pthread_join(reader, NULL);
+
+  assert(res == 0);
+  assert(msg != NULL);
+  assert(msg->header.type == Ping);
+  assert(msg->header.ackid == 1);
+  blight_message_deref(msg);
+
+  test_ring_socket_close(fd);
 }
 void
 test_blight_message_from_data_rejects_zero_data() {
@@ -171,16 +322,26 @@ test_blight_service_input_open() {
 }
 int
 test_blight_message_from_socket(int fd) {
-  int res = -EAGAIN;
+  blight_data_t response = NULL;
+  int res = blight_send_message(fd, Ping, 1, 0, NULL, -1, &response);
+  assert(res == 0);
+  assert(response == NULL);
+  int pingid = 0;
   blight_message_t* message = NULL;
-  while (-res == EAGAIN || -res == EINTR) {
+  res = -EAGAIN;
+  while (-res == EAGAIN || -res == EINTR || (res == 0 && pingid == 0)) {
     res = blight_message_from_socket(fd, &message);
+    if (res == 0 && message != NULL) {
+      if (message->header.type == Ack && message->header.ackid == 1) {
+        pingid = message->header.ackid;
+        blight_message_deref(message);
+        break;
+      }
+      blight_message_deref(message);
+    }
   }
   assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ping);
-  int pingid = message->header.ackid;
-  blight_message_deref(message);
+  assert(pingid == 1);
   return pingid;
 }
 int
@@ -189,29 +350,25 @@ test_blight_send_message(int fd, int pingid) {
   int res = blight_send_message(fd, Ack, pingid, 0, NULL, 0, &response);
   assert(res == 0);
   assert(response == NULL);
-  res = -EAGAIN;
-  blight_message_t* message = NULL;
-  while (-res == EAGAIN || -res == EINTR) {
-    res = blight_message_from_socket(fd, &message);
-  }
-  assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ping);
-  pingid = message->header.ackid;
-  blight_message_deref(message);
-  res = blight_send_message(fd, Ping, 1, 0, NULL, 9, &response);
+  res = blight_send_message(fd, Ping, 1, 0, NULL, -1, &response);
   assert(res == 0);
   assert(response == NULL);
+  blight_message_t* message = NULL;
+  int got_ack = 0;
   res = -EAGAIN;
-  while (-res == EAGAIN || -res == EINTR) {
+  while (-res == EAGAIN || -res == EINTR || (res == 0 && !got_ack)) {
     res = blight_message_from_socket(fd, &message);
+    if (res == 0 && message != NULL) {
+      if (message->header.type == Ack && message->header.ackid == 1) {
+        got_ack = 1;
+        blight_message_deref(message);
+        break;
+      }
+      blight_message_deref(message);
+    }
   }
-  assert(res == 0);
-  assert(message != NULL);
-  assert(message->header.type == Ack);
-  assert(message->header.ackid == 1);
-  blight_message_deref(message);
-  return pingid;
+  assert(got_ack);
+  return 1;
 }
 blight_buf_t*
 test_blight_create_buffer() {
@@ -325,8 +482,6 @@ test_blight_cast_to_surface_info_packet() {
   assert(packet->stride == 0);
   assert(packet->format == 0);
 }
-
-
 
 struct _test_blight_wait_for_read_thread_args {
   int fd;
@@ -478,7 +633,7 @@ test_blight_surface_to_fbg(
   assert(fbg == NULL);
   assert(errno == EINVAL);
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -494,7 +649,7 @@ test_blight_surface_to_fbg(
 void
 test_blight_move_surface(int fd) {
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -560,7 +715,7 @@ test_blight_surface_id_list(int fd) {
   res = blight_surface_id_list_deref(list);
   assert(res == 0);
   blight_buf_t* buf =
-    blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+    blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
   assert(buf != NULL);
   blight_surface_id_t identifier = blight_add_surface(bus, buf);
   assert(identifier > 0);
@@ -590,7 +745,7 @@ test_blight_surface_id_list_multiple(int fd) {
   blight_surface_id_t expected[3];
   for (int i = 0; i < 3; i++) {
     blight_buf_t* buf =
-      blight_create_buffer(10, 10, 100, 100, 100 * 3, Format_RGB32, 1.0);
+      blight_create_buffer(10, 10, 100, 100, 100 * 4, Format_RGB32, 1.0);
     assert(buf != NULL);
     expected[i] = blight_add_surface(bus, buf);
     assert(expected[i] > 0);
@@ -638,6 +793,10 @@ test_c() {
   TEST(test_blight_header_from_data, true);
   TEST(test_blight_message_from_data, true);
   TEST(test_blight_message_from_socket_rejects_zero_data, true);
+  TEST(test_blight_dup_flags_independent, true);
+  TEST(test_blight_fd_compare, true);
+  TEST(test_blight_message_from_socket_nonblocking_returns_eagain, true);
+  TEST(test_blight_message_from_socket_blocking_waits, true);
   TEST(test_blight_message_from_data_rejects_zero_data, true);
   TEST(test_blight_bus_connect_system, true);
   TEST(test_blight_service_available, bus != NULL);
@@ -694,7 +853,7 @@ test_c() {
   );
 
   if (fd > 0) {
-    close(fd);
+    blight_service_deref(fd);
   }
   if (buf != NULL) {
     blight_buffer_deref(buf);

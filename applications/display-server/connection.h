@@ -2,22 +2,25 @@
 
 #include <libblight/connection.h>
 #include <libblight_protocol/ringbuffer.h>
+#include <libblight_protocol/ringsocket.h>
 #include <linux/input.h>
+
+#include "segmentedringbuffer.h"
 
 #include <QFile>
 #include <QImage>
 #include <QList>
-#include <QLocalSocket>
 #include <QObject>
+#include <QPointer>
 #include <QReadWriteLock>
 #include <QRect>
 #include <QSocketNotifier>
 #include <QString>
 #include <QTimer>
 
+#include <atomic>
 #include <map>
 #include <memory>
-#include <mutex>
 
 #include "surface.h"
 class Surface;
@@ -28,6 +31,12 @@ struct DeviceInputBuffer {
   int fd;
   Blight::EvdevRingBuffer* buffer;
 };
+
+class Connection;
+
+class FlushThread;
+
+class ReadThread;
 
 class Connection : public QObject {
   Q_OBJECT
@@ -66,10 +75,12 @@ public:
   bool has(const QString& flag);
   void set(const QString& flag);
   void unset(const QString& flag);
+  void message(Blight::message_ptr_t message);
 
 signals:
   void finished();
   void focused();
+  void buffered();
 
 public slots:
   void close();
@@ -77,7 +88,6 @@ public slots:
   void enablePing();
 
 private slots:
-  void readSocket();
   void notResponding();
   void ping();
 
@@ -86,21 +96,27 @@ private:
   pid_t m_pgid;
   int m_pidFd;
   QFile m_process;
-  int m_clientFd;
-  int m_serverFd;
-  QSocketNotifier* m_notifier = nullptr;
-  QLocalSocket m_pidNotifier;
+  std::shared_ptr<BlightProtocol::DuplexRingSocket> m_buffer;
+  ReadThread* m_notifier = nullptr;
+  QSocketNotifier* m_pidNotifier;
   QReadWriteLock surfacesLock;
   std::map<Blight::surface_id_t, std::shared_ptr<Surface>> surfaces;
   std::map<unsigned short, DeviceInputBuffer> m_inputBuffers;
-  std::atomic_flag m_closed;
+  std::atomic_flag m_closed = ATOMIC_FLAG_INIT;
+  SegmentedRingBuffer clientBuffer;
+  FlushThread* m_flush = nullptr;
   QTimer m_notRespondingTimer;
   QTimer m_pingTimer;
   std::atomic_uint pingId;
   std::atomic_ushort m_surfaceId;
   QStringList flags;
 
-  void
-  ack(Blight::message_ptr_t message, unsigned int size, Blight::data_t data);
-  bool send(Blight::header_t header, Blight::data_t data, ssize_t size);
+  void ack(
+    Blight::message_ptr_t message,
+    unsigned int size,
+    Blight::data_t data,
+    std::function<void()> callback = nullptr
+  );
+  void send(Blight::header_t header, Blight::data_t data, ssize_t size);
+  void startFlushThread();
 };

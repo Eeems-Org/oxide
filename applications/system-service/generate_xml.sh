@@ -3,7 +3,13 @@ cd "$(dirname "$0")"
 mkdir -p ../../interfaces
 p() {
     echo "qdbuscpp2xml $1"
-    qdbuscpp2xml -A "$1" -o ../../interfaces/"$(basename "$1" .h)".xml
+    target="../../interfaces/$(basename "$1" .h).xml"
+    tmp="$(mktemp "${target}.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    qdbuscpp2xml -A "$1" -o "$tmp" || exit 1
+    cmp -s "$tmp" "$target" || cp "$tmp" "$target"
+    rm -f "$tmp"
+    trap - EXIT
 }
 
 p dbusservice.h

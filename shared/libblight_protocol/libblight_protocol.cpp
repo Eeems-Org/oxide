@@ -1,24 +1,29 @@
 #include "libblight_protocol.h"
 
-#include <fcntl.h>
-#include <linux/socket.h>
-#include <sys/mman.h>
-#include <sys/prctl.h>
-#include <unistd.h>
-
 #include <atomic>
+#include <cerrno>
 #include <condition_variable>
 #include <cstring>
+#include <fcntl.h>
 #include <ios>
+#include <linux/socket.h>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <shared_mutex>
 #include <sstream>
+#include <sys/mman.h>
+#include <sys/poll.h>
+#include <sys/prctl.h>
+#include <sys/types.h>
 #include <thread>
+#include <unistd.h>
 
 #include "_concurrentqueue.h"
 #include "_debug.h"
 #include "ringbuffer.h"
+#include "ringsocket.h"
 #include "socket.h"
 
 using namespace std::chrono_literals;
@@ -91,24 +96,32 @@ static std::atomic_uint _marker = 0;
 using namespace BlightProtocol;
 bool
 is_valid_header(const blight_header_t& header) {
-  if (
-    header.type <= BlightMessageType::Invalid ||
-    header.type >= BlightMessageType::MAX
-  ) {
-    return false;
-  }
   switch (header.type) {
-    case BlightMessageType::Move:
+    case BlightMessageType::Ack:
+      return true;
+    case BlightMessageType::Ping:
+      return header.size == 0;
     case BlightMessageType::Repaint:
+      return header.size == sizeof(blight_packet_repaint_t);
+    case BlightMessageType::Move:
+      return header.size == sizeof(blight_packet_move_t);
     case BlightMessageType::Info:
     case BlightMessageType::Delete:
+      return header.size == sizeof(blight_surface_id_t);
+    case BlightMessageType::List:
+      // TODO - validate that res can be evenly divided by blight_surface_id_t
+      return true;
     case BlightMessageType::Raise:
     case BlightMessageType::Lower:
+      return header.size == sizeof(blight_surface_id_t);
     case BlightMessageType::Wait:
+      return header.size == sizeof(unsigned int);
+    case BlightMessageType::Focus:
+      return header.size == 0;
     case BlightMessageType::GhostControl:
-      return header.size > 0;
+      return header.size == sizeof(BlightGhostControlMode);
     default:
-      return true;
+      return false;
   }
 }
 
@@ -168,6 +181,11 @@ blight_service_available(blight_bus* bus) {
   strv_free(activatable);
   return false;
 }
+
+static std::shared_mutex socketsMutex;
+static std::map<int, int> socketAliases;
+static std::map<int, std::shared_ptr<DuplexRingSocket>> sockets;
+
 int
 blight_service_open(blight_bus* bus) {
   if (!blight_service_available(bus)) {
@@ -216,7 +234,69 @@ blight_service_open(blight_bus* bus) {
     errno = e;
     return -errno;
   }
+  auto socket = DuplexRingSocket::open(dfd, PacketSize::Small);
+  if (socket == nullptr) {
+    e = errno;
+    _WARN(
+      "[blight_service_open::DuplexRingSocket::open(...)] Error: %s",
+      std::strerror(e)
+    );
+    ::close(dfd);
+    errno = e;
+    return -errno;
+  }
+  {
+    std::unique_lock lock(socketsMutex);
+    UNUSED(lock);
+    sockets[dfd] = std::move(socket);
+  }
   return dfd;
+}
+int
+blight_service_attach(int fd) {
+  std::unique_lock lock(socketsMutex);
+  UNUSED(lock);
+  if (sockets.contains(fd)) {
+    return 0;
+  }
+  if (socketAliases.contains(fd)) {
+    return 0;
+  }
+  for (auto const& [_fd, _] : sockets) {
+    if (BlightProtocol::fd_compare(fd, _fd) >= 0) {
+      socketAliases[fd] = _fd;
+      return 0;
+    }
+  }
+  auto socket = DuplexRingSocket::open(fd, PacketSize::Small);
+  if (socket == nullptr) {
+    return -errno;
+  }
+  sockets[fd] = socket;
+  return 0;
+}
+void
+blight_service_deref(int fd) {
+  std::shared_ptr<DuplexRingSocket> socket;
+  {
+    std::unique_lock lock(socketsMutex);
+    UNUSED(lock);
+    if (socketAliases.contains(fd)) {
+      socketAliases.erase(fd);
+    }
+    for (auto it = socketAliases.begin(); it != socketAliases.end();) {
+      if (it->second == fd) {
+        it = socketAliases.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (sockets.contains(fd)) {
+      socket = std::move(sockets[fd]);
+      sockets.erase(fd);
+    }
+  }
+  close(fd);
 }
 blight_input_buffer_t*
 blight_service_input_open(blight_bus* bus, unsigned short device) {
@@ -323,10 +403,74 @@ blight_message_from_data(blight_data_t data) {
   }
   return message;
 }
+
+bool
+full_read(
+  std::shared_ptr<RingSocket>& socket,
+  blight_data_t buffer,
+  size_t size
+) {
+  size_t total = 0;
+  while (total < size) {
+    int res = socket->read(buffer + total, size - total);
+    if (res == 0) {
+      // Socket closed
+      errno = EPIPE;
+      return false;
+    }
+    if (res > 0) {
+      total += res;
+      continue;
+    }
+    if (total == 0 && errno != EAGAIN && errno != EINTR) {
+      return false;
+    }
+    if (socket->poll(POLLIN, 0) & POLLIN) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+std::shared_ptr<RingSocket>
+get_socket(int fd, int index) {
+  std::shared_lock lock(socketsMutex);
+  UNUSED(lock);
+  if (socketAliases.contains(fd)) {
+    fd = socketAliases[fd];
+  }
+  if (!sockets.contains(fd)) {
+    errno = EBADF;
+    return nullptr;
+  }
+  return sockets[fd]->get(index);
+}
+
 int
 blight_message_from_socket(int fd, blight_message_t** message) {
-  auto maybe = recv(fd, sizeof(blight_header_t));
-  if (!maybe.has_value()) {
+  std::shared_ptr<RingSocket> socket = get_socket(fd, 1);
+  if (socket == nullptr) {
+    errno = EBADF;
+    return -errno;
+  }
+  socket->set_writable(false);
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) {
+    return -errno;
+  }
+  if (!(flags & O_NONBLOCK)) {
+    if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+      errno = EPIPE;
+      return -errno;
+    }
+  } else if (!(socket->poll(POLLIN) & POLLIN)) {
+    errno = EAGAIN;
+    return -errno;
+  }
+  blight_header_t header;
+  int res = socket->read(&header, sizeof(header));
+  if (res <= 0) {
     if (errno != EAGAIN && errno != EINTR) {
       _WARN(
         "Failed to read connection message header: %s socket=%d",
@@ -334,18 +478,30 @@ blight_message_from_socket(int fd, blight_message_t** message) {
         fd
       );
     }
+    if (res == 0) {
+      errno = EPIPE;
+    }
     return -errno;
   }
-  auto m = new blight_message_t{
-    .header =
-      blight_header_t{
-                      .type = BlightMessageType::Invalid, .ackid = 0, .size = 0
-      },
-    .data = nullptr
-  };
-  memcpy(&m->header, maybe.value(), sizeof(blight_header_t));
-  delete[] maybe.value();
-  if (!is_valid_header(m->header)) {
+  if (static_cast<ssize_t>(res) < static_cast<ssize_t>(sizeof(header))) {
+    if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+      errno = EPIPE;
+      return -errno;
+    }
+    if (!full_read(
+          socket,
+          reinterpret_cast<blight_data_t>(&header) + res,
+          sizeof(header) - res
+        )) {
+      _WARN(
+        "Failed to read connection message header: %s socket=%d",
+        std::strerror(errno),
+        fd
+      );
+      return -errno;
+    }
+  }
+  if (!is_valid_header(header)) {
     _WARN(
       "Recieved invalid message from socket "
       "socket=%d, "
@@ -353,20 +509,32 @@ blight_message_from_socket(int fd, blight_message_t** message) {
       "type=%d, "
       "size=%ld",
       fd,
-      m->header.ackid,
-      m->header.type,
-      (long int)m->header.size
+      header.ackid,
+      header.type,
+      (long int)header.size
     );
-    delete m;
     errno = EBADMSG;
     return -errno;
   }
-  if (!m->header.size) {
+  auto m = new blight_message_t{.header = header, .data = nullptr};
+  if (!header.size) {
     *message = m;
     return 0;
   }
-  maybe = recv_blocking(fd, m->header.size);
-  if (!maybe.has_value()) {
+  try {
+    m->data = new unsigned char[m->header.size];
+  } catch (std::bad_alloc&) {
+    _WARN("Not enough memory to recieve %d bytes", m->header.size);
+    delete m;
+    errno = ENOMEM;
+    return -errno;
+  }
+  if (!(socket->poll(POLLIN, 0) & POLLIN)) {
+    blight_message_deref(m);
+    errno = EPIPE;
+    return -errno;
+  }
+  if (!full_read(socket, m->data, m->header.size)) {
     _WARN(
       "Failed to read connection message data: %s "
       "socket=%d, "
@@ -379,10 +547,9 @@ blight_message_from_socket(int fd, blight_message_t** message) {
       m->header.type,
       (long int)m->header.size
     );
-    delete m;
+    blight_message_deref(m);
     return -errno;
   }
-  m->data = maybe.value();
   *message = m;
   return m->header.size;
 }
@@ -439,6 +606,30 @@ static std::shared_mutex ackQueuesMutex;
 static std::map<int, moodycamel::ConcurrentQueue<std::shared_ptr<ack_t>>*>
   ackQueues;
 
+bool
+full_write(
+  std::shared_ptr<RingSocket>& socket,
+  blight_data_t buffer,
+  size_t size
+) {
+  size_t total = 0;
+  while (total < size) {
+    int res = socket->write(buffer + total, size - total);
+    if (res > 0) {
+      total += res;
+      continue;
+    }
+    if (total == 0 && errno != EAGAIN && errno != EINTR) {
+      return false;
+    }
+    if (socket->poll(POLLOUT, 0) & POLLOUT) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 extern "C" {
 int
 blight_send_message(
@@ -450,6 +641,21 @@ blight_send_message(
   int timeout,
   blight_data_t* response
 ) {
+  std::shared_ptr<RingSocket> socket = get_socket(fd, 0);
+  if (socket == nullptr) {
+    errno = EBADF;
+    return -errno;
+  }
+  if (size && data == nullptr) {
+    _WARN("[blight_send_message] Data missing when size is not zero");
+    errno = EINVAL;
+    return -errno;
+  }
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) {
+    return -errno;
+  }
+  socket->set_writable(true);
   bool do_ack;
   std::shared_ptr<ack_t> ack;
   {
@@ -463,28 +669,50 @@ blight_send_message(
       timeout = 0;
     }
   }
-  if (size && data == nullptr) {
-    _WARN("[blight_send_message] Data missing when size is not zero");
-    errno = EINVAL;
+  if (!(flags & O_NONBLOCK)) {
+    if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
+      ack->done = true;
+      errno = EPIPE;
+      return -errno;
+    }
+  } else if (!(socket->poll(POLLOUT) & POLLOUT)) {
+    ack->done = true;
+    errno = EAGAIN;
     return -errno;
   }
   blight_header_t header{.type = type, .ackid = ackid, .size = size};
-  if (!send_blocking(fd, (blight_data_t)&header, sizeof(blight_header_t))) {
+  if (!full_write(
+        socket,
+        reinterpret_cast<blight_data_t>(&header),
+        sizeof(blight_header_t)
+      )) {
+    int e = errno;
     _WARN(
       "[blight_send_message] Failed to write connection message "
       "header: "
       "%s",
-      std::strerror(errno)
+      std::strerror(e)
     );
+    ack->done = true;
+    errno = e;
     return -errno;
   }
-  if (size && !send_blocking(fd, data, size)) {
-    _WARN(
-      "[blight_send_message] Failed to write connection message "
-      "data: %s",
-      std::strerror(errno)
-    );
-    return -errno;
+  if (size) {
+    if (!(socket->poll(POLLOUT, 0) & POLLOUT)) {
+      errno = EPIPE;
+      return -errno;
+    }
+    if (!full_write(socket, data, size)) {
+      auto e = errno;
+      _WARN(
+        "[blight_send_message] Failed to write connection message "
+        "data: %s",
+        std::strerror(e)
+      );
+      ack->done = true;
+      errno = e;
+      return -errno;
+    }
   }
   if (timeout < 0 || !do_ack) {
     return 0;
@@ -532,7 +760,7 @@ blight_create_buffer(
     return nullptr;
   }
   ssize_t size = stride * height;
-  if (stride != 0 && size / stride != (size_t)height) {
+  if (stride != 0 && size / stride != static_cast<ssize_t>(height)) {
     errno = EOVERFLOW;
     close(fd);
     return nullptr;
@@ -775,7 +1003,7 @@ blight_surface_to_fbg(
   _fbg* fbg = fbg_customSetup(
     buf->width,
     buf->height,
-    3,
+    4,
     true,
     true,
     reinterpret_cast<void*>(surface),
@@ -839,6 +1067,13 @@ connection_thread(
     UNUSED(lock);
     ackQueues[fd] = &queue;
   }
+  int dfd = blight_dup(fd);
+  if (dfd < 0) {
+    _WARN("[connection_thread] Failed to dup fd: %s", std::strerror(errno));
+    dfd = fd;
+  } else {
+    blight_service_attach(dfd);
+  }
   {
     std::lock_guard lock(mutex);
     UNUSED(lock);
@@ -882,8 +1117,16 @@ connection_thread(
         waiting.erase(ackid);
       }
     }
+    auto iter = waiting.begin();
+    while (iter != waiting.end()) {
+      if (!(*iter).second->done) {
+        iter++;
+        continue;
+      }
+      iter = waiting.erase(iter);
+    }
     blight_message_t* message;
-    int res = blight_message_from_socket(fd, &message);
+    int res = blight_message_from_socket(dfd, &message);
     if (res < 0) {
       if (errno == EAGAIN) {
         continue;
@@ -926,6 +1169,7 @@ connection_thread(
         blight_message_deref(message);
     }
   }
+  blight_service_deref(dfd);
   {
     std::lock_guard lock(ackQueuesMutex);
     UNUSED(lock);
@@ -958,7 +1202,7 @@ blight_start_connection_thread(int fd) {
         connection_thread, fd, stop, std::ref(mutex), std::ref(condition)
       )
     };
-    lock.unlock();
+    lock.unlock(); // Allow ackQueuesMutex to be modified by thread
     condition.wait(ulock);
   }
   return thread;
@@ -1054,7 +1298,7 @@ blight_list_surfaces(int fd, blight_surface_id_list_t** list) {
   // TODO - validate that res can be evenly divided by blight_surface_id_t
   // and error if not
   *list = new blight_surface_id_list_t{
-    .count = res / sizeof(blight_surface_id_t),
+    .count = static_cast<unsigned int>(res / sizeof(blight_surface_id_t)),
     .data = reinterpret_cast<blight_surface_id_t*>(response)
   };
   return 0;
@@ -1170,5 +1414,9 @@ blight_ghost_control(int fd, BlightGhostControlMode mode) {
     -1,
     nullptr
   );
+}
+bool
+blight_is_valid_header(const blight_header_t header) {
+  return is_valid_header(header);
 }
 }

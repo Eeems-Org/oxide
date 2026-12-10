@@ -474,6 +474,8 @@ oxide_tests() {
             home/root/.local/share/tests/libblight_protocol
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.local/share/tests \
             home/root/.local/share/tests/liboxide
+        install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.local/share/tests \
+            home/root/.local/share/tests/blight
         install -o root -g root -Dm755 -t "$subpkgdir"/home/root/.vellum/bin \
             home/root/.vellum/bin/test_app
         install -o root -g root -Dm644 -t "$subpkgdir"/home/root/.local/share/applications \

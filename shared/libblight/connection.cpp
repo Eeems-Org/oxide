@@ -1,5 +1,6 @@
 #include "connection.h"
 
+#include <libblight_protocol/socket.h>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/prctl.h>
@@ -76,20 +77,38 @@ namespace Blight {
   }
 
   Connection::Connection(int fd)
-    : m_fd(fcntl(fd, F_DUPFD_CLOEXEC, 3))
+    : m_fd(([fd]() {
+      int dfd = blight_dup(fd);
+      if (blight_service_attach(dfd) != 0) {
+        auto e = errno;
+        ::close(dfd);
+        errno = e;
+        return -1;
+      }
+      return dfd;
+    })())
     , stop_requested(false)
+    , socket{BlightProtocol::DuplexRingSocket::open(
+        m_fd,
+        BlightProtocol::PacketSize::Small
+      )}
     , thread(run, this) {
-    int flags = fcntl(m_fd, F_GETFD, NULL);
-    fcntl(m_fd, F_SETFL, flags | O_NONBLOCK);
+    if (socket != nullptr) {
+      socket->get(0)->set_writable(true);
+    }
   }
 
   Connection::~Connection() {
     stop_requested = true;
     if (thread.joinable()) {
+      auto socket = this->socket->get(1);
+      if (socket != nullptr) {
+        socket->interrupt();
+      }
       thread.join();
     }
     m_inputBuffers.clear();
-    ::close(m_fd);
+    blight_service_deref(m_fd);
   }
 
   int Connection::handle() {
@@ -144,6 +163,10 @@ namespace Blight {
     unsigned int __ackid
   ) {
     _DEBUG("[Blight::Connection::send(%d, [data], %d)", type, size);
+    if (socket == nullptr) {
+      _WARN("Failed to write connection message data: Socket does not exist");
+      return {};
+    }
     auto _ackid = __ackid ? __ackid : ++ackid;
     auto ack = ackid_ptr_t(new ackid_t(_ackid));
     switch (type) {
@@ -171,15 +194,15 @@ namespace Blight {
     };
     [[maybe_unused]] std::lock_guard locker(mutex);
     (void)locker;
-    if (!Blight::send_blocking(
-          m_fd, reinterpret_cast<data_t>(&header), sizeof(header_t)
-        )) {
+    if (socket->get(0)->write(&header, sizeof(header_t)) != sizeof(header_t)) {
       _WARN(
         "Failed to write connection message header: %s", std::strerror(errno)
       );
       return {};
     }
-    if (size && !Blight::send_blocking(m_fd, data, size)) {
+    if (
+      size && static_cast<size_t>(socket->get(0)->write(data, size)) != size
+    ) {
       _WARN(
         "Failed to write connection message data: %s", std::strerror(errno)
       );
@@ -197,6 +220,8 @@ namespace Blight {
       case MessageType::Ack:
         // Clear the ackid so that it will not block on wait
         ack->ackid = 0;
+        break;
+      default:
         break;
     }
     return ack;
@@ -403,6 +428,7 @@ namespace Blight {
       .height = info->height,
       .stride = info->stride,
       .format = info->format,
+      .scale = 1.0,
       .data = nullptr,
       .uuid = "",
       .surface = identifier

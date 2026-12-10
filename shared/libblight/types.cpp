@@ -106,6 +106,7 @@ Blight::buf_t::new_ptr() {
     .height = 0,
     .stride = 0,
     .format = Format::Format_Invalid,
+    .scale = 1.0,
     .data = nullptr,
     .uuid = new_uuid(),
     .surface = 0

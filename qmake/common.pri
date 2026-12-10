@@ -1,4 +1,4 @@
-VERSION = 3.4
+VERSION = 3.5
 
 !contains(DEFINES, QT_DEPRECATED_WARNINGS){
     DEFINES += QT_DEPRECATED_WARNINGS
@@ -54,7 +54,7 @@ CONFIG(release, debug|release){
         QMAKE_LFLAGS += -flto
     }
 }
-
+QMAKE_CXXFLAGS += -Winvalid-pch
 !contains(DEFINES, DISABLE_PIC){
     QMAKE_CFLAGS += -fPIC
     QMAKE_CXXFLAGS += -fPIC

@@ -11,13 +11,22 @@ CONFIG -= app_bundle
 
 TEMPLATE = app
 
-SOURCES +=  \
+SOURCES += \
     main.cpp \
-    test.c
+    test.c \
+    test_ringsocket.cpp \
+    test_duplexringbuffer.cpp \
+    test_duplexringsocket.cpp
 
 HEADERS += \
+    test_ringsocket.h \
+    test_duplexringbuffer.h \
+    test_duplexringsocket.h \
     autotest.h \
     test.h
+
+INCLUDEPATH += \
+    ../shared
 
 QMAKE_CFLAGS_DEBUG += -save-temps
 

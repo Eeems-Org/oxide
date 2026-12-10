@@ -49,6 +49,7 @@ GUIThread::run() {
   setObjectName("GUIThread");
   pthread_setname_np(pthread_self(), "GUIThread");
   auto res = exec();
+  Q_UNUSED(res);
   O_DEBUG("Thread stopped with exit code:" << res);
 }
 

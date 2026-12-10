@@ -47,10 +47,11 @@ namespace Oxide {
   }
 
   void dispatchToMainThread(std::function<void()> callback) {
-    dispatchToMainThread<int>([callback] {
-      callback();
-      return 0;
-    });
+    dispatchToThread(qApp->thread(), std::move(callback));
+  }
+
+  void invokeOnMainThread(std::function<void()> callback) {
+    invokeOnThread(qApp, std::move(callback));
   }
 
   void dispatchToThread(QThread* thread, std::function<void()> callback) {
@@ -76,11 +77,25 @@ namespace Oxide {
     QMetaObject::invokeMethod(
       timer, "start", Qt::BlockingQueuedConnection, Q_ARG(int, 0)
     );
-    // Don't use an event loop to avoid deadlocks
     while (!finished) {
       QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     }
     timer->deleteLater();
+    O_DEBUG("Thread dispatch finished" << thread);
+  }
+
+  void invokeOnThread(QObject* parent, std::function<void()> callback) {
+    auto* thread = parent->thread();
+    if (QThread::currentThread() == thread) {
+      // Already on the correct thread
+      return callback();
+    }
+    // We are on a different thread
+    Q_ASSERT(!QCoreApplication::startingUp());
+    O_DEBUG("Dispatching to thread" << thread);
+    QMetaObject::invokeMethod(
+      parent, std::move(callback), Qt::BlockingQueuedConnection
+    );
     O_DEBUG("Thread dispatch finished" << thread);
   }
 
@@ -90,9 +105,15 @@ namespace Oxide {
 #endif
     QTimer* timer = new QTimer();
     timer->moveToThread(thread);
-    timer->setSingleShot(true);
-    QObject::connect(
-      timer, &QTimer::timeout, thread, [timer, callback, thread] {
+    runLater(
+      timer,
+      [timer,
+       callback = std::move(callback)
+#ifdef DEBUG_RUN_LATER
+         ,
+       thread
+#endif
+    ] {
         callback();
         timer->deleteLater();
 #ifdef DEBUG_RUN_LATER
@@ -100,8 +121,14 @@ namespace Oxide {
 #endif
       }
     );
+  }
+
+  void runLater(QObject* parent, std::function<void()> callback) {
+#ifdef DEBUG_RUN_LATER
+    O_DEBUG("Run later on thread" << parent->thread());
+#endif
     QMetaObject::invokeMethod(
-      timer, "start", Qt::QueuedConnection, Q_ARG(int, 0)
+      parent, std::move(callback), Qt::QueuedConnection
     );
   }
 

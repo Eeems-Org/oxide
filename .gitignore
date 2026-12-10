@@ -17,3 +17,5 @@ xochitl
 *.raw
 xochitl64
 .opencode/
+.obsidian/
+__pycache__/

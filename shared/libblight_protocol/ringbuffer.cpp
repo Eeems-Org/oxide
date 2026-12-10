@@ -9,6 +9,17 @@
 #include <unistd.h>
 
 namespace BlightProtocol {
+  RingBufferBase::RingBufferBase(bool allow_overflow) noexcept
+    : head{0}
+    , tail{0}
+    , overflow{0}
+    , head_interrupted{false}
+    , tail_interrupted{false}
+    , allow_overflow{allow_overflow}
+    , flags{0} {}
+
+  RingBufferBase::~RingBufferBase() {}
+
   bool RingBufferBase::futex_wait(
     AtomicWord& word,
     uint32_t expected,
@@ -135,17 +146,17 @@ namespace BlightProtocol {
     futex_wake(tail);
   }
 
-  bool RingBufferBase::empty() {
+  bool RingBufferBase::empty() const {
     uint32_t h = head.load(std::memory_order_acquire);
     uint32_t t = tail.load(std::memory_order_relaxed);
     return h == t;
   }
 
-  bool RingBufferBase::overflowed() {
+  bool RingBufferBase::overflowed() const {
     return overflow.load(std::memory_order_acquire) != 0;
   }
 
-  size_t RingBufferBase::size() {
+  size_t RingBufferBase::size() const {
     uint32_t h = head.load(std::memory_order_acquire);
     uint32_t t = tail.load(std::memory_order_relaxed);
     return static_cast<size_t>(h - t);
@@ -179,9 +190,11 @@ namespace BlightProtocol {
     return fd;
   }
 
-  void* RingBufferBase::mapSharedMemoryInstance(int fd, size_t size) {
-    void* mem =
-      mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED_VALIDATE, fd, 0);
+  void*
+  RingBufferBase::mapSharedMemoryInstance(int fd, size_t size, off_t offset) {
+    void* mem = mmap(
+      nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED_VALIDATE, fd, offset
+    );
     if (mem == MAP_FAILED) {
       return nullptr;
     }
@@ -197,6 +210,21 @@ namespace BlightProtocol {
     tail_interrupted.store(true, std::memory_order_release);
     futex_wake(head);
     futex_wake(tail);
+  }
+  bool RingBufferBase::can_overflow() const {
+    return allow_overflow;
+  }
+
+  uint32_t RingBufferBase::getFlags() const {
+    return flags.load(std::memory_order_acquire);
+  }
+
+  void RingBufferBase::setFlags(uint32_t bits) {
+    flags.fetch_or(bits, std::memory_order_release);
+  }
+
+  bool RingBufferBase::testFlags(uint32_t mask) const {
+    return (flags.load(std::memory_order_acquire) & mask) != 0;
   }
 
   template class LIBBLIGHT_PROTOCOL_EXPORT

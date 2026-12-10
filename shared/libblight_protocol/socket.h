@@ -59,6 +59,21 @@ namespace BlightProtocol {
    * \return If the socket is ready for us to receive data.
    */
   LIBBLIGHT_PROTOCOL_EXPORT bool wait_for_read(int fd, int timeout = -1);
+  /*!
+   * \brief Duplicate a file descriptor to allow independent flags
+   * \param fd The original file descriptor
+   * \return New file descriptor on success, -1 on error with errno set
+   */
+  LIBBLIGHT_PROTOCOL_EXPORT int dup_fd(int fd);
+  /*!
+   * \brief Compare two file descriptors to check if they refer to the same file
+   * \param fd1 First file descriptor
+   * \param fd2 Second file descriptor
+   * \retval  0 Same file descriptor
+   * \retval -1 Different underlying files
+   * \retval -2 Error occurred
+   */
+  LIBBLIGHT_PROTOCOL_EXPORT int fd_compare(int fd1, int fd2);
 } // namespace BlightProtocol
 #define blight_data_t BlightProtocol::blight_data_t
 extern "C" {
@@ -111,6 +126,23 @@ blight_wait_for_send(int fd, int timeout);
  */
 LIBBLIGHT_PROTOCOL_EXPORT int
 blight_wait_for_read(int fd, int timeout);
+/*!
+ * \brief Duplicate a file descriptor to allow independent flags
+ * \param fd The original file descriptor
+ * \return New file descriptor on success, -1 on error with errno set
+ */
+LIBBLIGHT_PROTOCOL_EXPORT int
+blight_dup(int fd);
+/*!
+ * \brief Compare two file descriptors to check if they refer to the same file
+ * \param fd1 First file descriptor
+ * \param fd2 Second file descriptor
+ * \retval  0 Same file descriptor
+ * \retval -1 Different underlying files
+ * \retval -2 Error occurred
+ */
+LIBBLIGHT_PROTOCOL_EXPORT int
+blight_fd_compare(int fd1, int fd2);
 
 #ifdef __cplusplus
 }
