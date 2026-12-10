@@ -145,7 +145,9 @@ def note(text) -> int:
 
 
 def _finding_key(v) -> tuple:
-    return (v.get("rule"), v.get("match"), v.get("message"))
+    # Rule + matched text only: a synonym finding's message names the keeper
+    # word, which an edit can rephrase without touching the flagged occurrence.
+    return (v.get("rule"), v.get("match"))
 
 
 def _hard_counts(text, linter) -> Counter:

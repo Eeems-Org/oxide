@@ -79,6 +79,7 @@ LIST_ITEM_START = re.compile(
     r"^(?P<indent> {0,3})(?P<marker>[-*+]|[0-9]+[.)])(?P<gap> +)(?P<body>.*)$"
 )
 CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.IGNORECASE)
+ATX_HEADING = re.compile(r"^#{1,6}(?:\s|$)")
 TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
 
 
@@ -324,8 +325,8 @@ def lint(text, filename="<stdin>") -> tuple[list[dict], int]:
                 units.append((lineno, source_column, [_mask_inline_code(segment)]))
             continue
         # A heading is its own unit: the next line starts a fresh unit.
-        if (unit is None or stripped.startswith("#") or LIST_ITEM_START.match(stripped)
-                or unit[2][0].startswith("#")):
+        if (unit is None or ATX_HEADING.match(stripped) or LIST_ITEM_START.match(stripped)
+                or ATX_HEADING.match(unit[2][0])):
             if unit is not None:
                 units.append(unit)
             unit = (lineno, 0, [_mask_inline_code(stripped)])
@@ -505,6 +506,10 @@ def selftest() -> None:
     # A document ending inside an unclosed fence still counts its prose units.
     long_prose = " ".join(f"word{number}" for number in range(1, 27)) + "."
     findings, _ = lint(long_prose + "\n\n```python\nunclosed code\n")
+    assert any(f["rule"] == "long-sentence" for f in findings), findings
+    # "#tag" is prose, not a heading: it joins the paragraph around it.
+    joined = "Word one\n#tag and\n" + ("word " * 22).strip() + "."
+    findings, _ = lint(joined)
     assert any(f["rule"] == "long-sentence" for f in findings), findings
     # Markdown table syntax is layout, not prose. Each cell stays lintable.
     short_cell = " ".join(f"term{number}" for number in range(1, 25)) + "."
