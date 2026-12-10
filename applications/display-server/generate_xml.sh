@@ -3,8 +3,11 @@ cd "$(dirname "$0")"
 mkdir -p ../../interfaces
 p() {
     echo "qdbuscpp2xml $1 -> $2.xml"
-    qdbuscpp2xml -A "$1" -o ../../interfaces/"$2".xml \
-        -t "FrameBufferInfo=(iii)"
+    target="../../interfaces/$2.xml"
+    tmp="$(mktemp "${target}.XXXXXX")"
+    qdbuscpp2xml -A "$1" -o "$tmp" -t "FrameBufferInfo=(iii)"
+    cmp -s "$tmp" "$target" || cp "$tmp" "$target"
+    rm -f "$tmp"
 }
 
 p dbusinterface.h blight
