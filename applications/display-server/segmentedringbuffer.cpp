@@ -12,6 +12,9 @@ SegmentedRingBuffer::SegmentedRingBuffer()
   for (std::atomic<char*>& slot : segments) {
     slot.store(nullptr, std::memory_order_relaxed);
   }
+  for (std::atomic<uint32_t>& end : instanceEnd) {
+    end.store(0, std::memory_order_relaxed);
+  }
 }
 
 SegmentedRingBuffer::~SegmentedRingBuffer() {
@@ -47,32 +50,28 @@ SegmentedRingBuffer::acquire_segment(uint32_t slot) {
 }
 
 void
-SegmentedRingBuffer::reclaim_below(uint32_t frontier, uint32_t steps) {
-  uint32_t slot = slot_of(frontier - 1);
-  if (slot_of(frontier) == slot) {
-    slot = (slot + SLOT_COUNT - 1) % SLOT_COUNT;
-  }
-  for (uint32_t i = 0; i < steps; ++i) {
-    char* segment = segments[slot].load(std::memory_order_acquire);
-    if (segment == nullptr) {
-      break;
-    }
-    segments[slot].store(nullptr, std::memory_order_release);
-    freeSegments.push_back(segment);
-    slot = (slot + SLOT_COUNT - 1) % SLOT_COUNT;
-  }
-}
-
-void
 SegmentedRingBuffer::reclaim_after_read(uint32_t tail, uint32_t count) {
-  if (((tail + RECLAIM_OVERSHOOT) & SEGMENT_MASK) + count < SEGMENT_SIZE) {
+  if (count <= RECLAIM_OVERSHOOT) {
     return;
   }
-  std::lock_guard<std::mutex> pool(m_poolMutex);
   const uint32_t newTail = tail + count;
-  const uint32_t occ = head.load(std::memory_order_acquire) - newTail;
-  const uint32_t over = occ < RECLAIM_OVERSHOOT ? occ : RECLAIM_OVERSHOOT;
-  reclaim_below(newTail + over, count / SEGMENT_SIZE + 2);
+  const uint32_t threshold = newTail - RECLAIM_OVERSHOOT;
+  uint32_t slot = slot_of(tail);
+  const uint32_t steps = count / SEGMENT_SIZE + 1;
+  std::lock_guard<std::mutex> pool(m_poolMutex);
+  for (uint32_t i = 0; i < steps; ++i) {
+    if (
+      segments[slot].load(std::memory_order_acquire) != nullptr &&
+      static_cast<int32_t>(
+        instanceEnd[slot].load(std::memory_order_relaxed) - threshold
+      ) <= 0
+    ) {
+      freeSegments.push_back(
+        segments[slot].exchange(nullptr, std::memory_order_acq_rel)
+      );
+    }
+    slot = (slot + 1) % SLOT_COUNT;
+  }
 }
 
 size_t
@@ -114,6 +113,12 @@ SegmentedRingBuffer::write(const void* data, size_t count) {
     size_t room = SEGMENT_SIZE - offset_of(cursor);
     size_t chunk = remaining < room ? remaining : room;
     std::memcpy(segment + offset_of(cursor), bytes, chunk);
+    {
+      std::lock_guard<std::mutex> pool(m_poolMutex);
+      instanceEnd[slot].store(
+        cursor + static_cast<uint32_t>(chunk) - 1, std::memory_order_relaxed
+      );
+    }
     cursor += static_cast<uint32_t>(chunk);
     bytes += chunk;
     remaining -= chunk;

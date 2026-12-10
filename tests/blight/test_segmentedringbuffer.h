@@ -14,4 +14,5 @@ private slots:
   void testZeroSizeAndOverSizeRejected();
   void testEmptyBufferReadsZero();
   void testInterruptStopsReads();
+  void testNewerLapSlotNotReclaimed();
 };

@@ -49,13 +49,12 @@ private:
 
   char* acquire_segment(uint32_t slot);
 
-  void reclaim_below(uint32_t frontier, uint32_t steps);
-
   void reclaim_after_read(uint32_t tail, uint32_t count);
 
   size_t copy_out(char* buf, uint32_t start, size_t count) const;
 
   std::atomic<char*> segments[SLOT_COUNT];
+  std::atomic<uint32_t> instanceEnd[SLOT_COUNT];
 
   std::vector<char*> freeSegments;
   mutable std::mutex m_poolMutex;

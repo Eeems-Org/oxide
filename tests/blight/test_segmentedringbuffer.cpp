@@ -107,38 +107,27 @@ TestSegmentedRingBuffer::testLazyAllocation() {
 void
 TestSegmentedRingBuffer::testReclamationReturnsSegmentToPool() {
   SegmentedRingBuffer buffer;
-  const size_t fill = SegmentedRingBuffer::SEGMENT_SIZE * 4;
+  const size_t fill = SegmentedRingBuffer::SEGMENT_SIZE * 2;
 
   std::vector<uint8_t> frame = makePattern(fill);
   QVERIFY(buffer.write(frame.data(), frame.size()));
-  QCOMPARE(buffer.segment_count(), static_cast<size_t>(4));
+  QCOMPARE(buffer.segment_count(), static_cast<size_t>(2));
 
   std::vector<uint8_t> drained(fill);
   QCOMPARE(buffer.read(drained.data(), drained.size()), fill);
-  QCOMPARE(buffer.free_count(), static_cast<size_t>(0));
+  QCOMPARE(buffer.free_count(), static_cast<size_t>(1));
+  QCOMPARE(buffer.segment_count(), static_cast<size_t>(1));
 
   std::vector<uint8_t> pad = makePattern(SegmentedRingBuffer::SEGMENT_SIZE);
   QVERIFY(buffer.write(pad.data(), pad.size()));
-  QCOMPARE(buffer.segment_count(), static_cast<size_t>(5));
-
-  std::vector<uint8_t> all(frame.size() + pad.size());
-  QCOMPARE(buffer.read(all.data(), all.size()), all.size());
-  QVERIFY(std::equal(frame.begin(), frame.end(), all.begin()));
-  QVERIFY(std::equal(pad.begin(), pad.end(), all.begin() + frame.size()));
-
+  QCOMPARE(buffer.free_count(), static_cast<size_t>(0));
   QCOMPARE(buffer.segment_count(), static_cast<size_t>(2));
-  QCOMPARE(buffer.free_count(), static_cast<size_t>(2));
-
-  std::vector<uint8_t> next = makePattern(SegmentedRingBuffer::SEGMENT_SIZE);
-  QVERIFY(buffer.write(next.data(), next.size()));
-  QCOMPARE(buffer.free_count(), static_cast<size_t>(1));
-  QCOMPARE(buffer.segment_count(), static_cast<size_t>(3));
 
   std::vector<uint8_t> out(SegmentedRingBuffer::SEGMENT_SIZE);
   QCOMPARE(
     buffer.read(out.data(), out.size()), SegmentedRingBuffer::SEGMENT_SIZE
   );
-  QVERIFY(std::equal(next.begin(), next.end(), out.begin()));
+  QVERIFY(std::equal(pad.begin(), pad.end(), out.begin()));
 }
 
 void
@@ -206,4 +195,37 @@ TestSegmentedRingBuffer::testInterruptStopsReads() {
   QCOMPARE(
     buffer.wait_and_read(out.data(), out.size()), static_cast<size_t>(0)
   );
+}
+
+void
+TestSegmentedRingBuffer::testNewerLapSlotNotReclaimed() {
+  SegmentedRingBuffer buffer;
+  const size_t size = SegmentedRingBuffer::SEGMENT_SIZE;
+
+  std::vector<uint8_t> frame = makePattern(SegmentedRingBuffer::MAX_BYTES);
+  QVERIFY(buffer.write(frame.data(), frame.size()));
+  QCOMPARE(buffer.segment_count(), SegmentedRingBuffer::SLOT_COUNT);
+
+  std::vector<uint8_t> head(size);
+  QCOMPARE(buffer.read(head.data(), head.size()), size);
+
+  std::vector<uint8_t> extra = makePattern(1);
+  QVERIFY(buffer.write(extra.data(), extra.size()));
+  QCOMPARE(buffer.segment_count(), SegmentedRingBuffer::SLOT_COUNT);
+  QCOMPARE(buffer.free_count(), static_cast<size_t>(0));
+
+  std::vector<uint8_t> rest(SegmentedRingBuffer::MAX_BYTES - size);
+  QCOMPARE(
+    buffer.read(rest.data(), rest.size()), SegmentedRingBuffer::MAX_BYTES - size
+  );
+  QVERIFY(std::equal(frame.begin() + size, frame.end(), rest.begin()));
+  QCOMPARE(buffer.segment_count(), static_cast<size_t>(2));
+  QCOMPARE(
+    buffer.free_count(),
+    static_cast<size_t>(SegmentedRingBuffer::SLOT_COUNT - 2)
+  );
+
+  std::vector<uint8_t> lastByte(1);
+  QCOMPARE(buffer.read(lastByte.data(), 1), static_cast<size_t>(1));
+  QCOMPARE(lastByte[0], extra[0]);
 }
