@@ -198,6 +198,30 @@ TestSegmentedRingBuffer::testInterruptStopsReads() {
 }
 
 void
+TestSegmentedRingBuffer::testSustainedLoadKeepsMemoryBounded() {
+  SegmentedRingBuffer buffer;
+  const size_t size = SegmentedRingBuffer::SEGMENT_SIZE;
+  std::vector<uint8_t> frame = makePattern(size);
+
+  for (int i = 0; i < 600; i++) {
+    QVERIFY(buffer.write(frame.data(), frame.size()));
+    QVERIFY(buffer.segment_count() <= SegmentedRingBuffer::SLOT_COUNT);
+    QVERIFY(buffer.free_count() <= SegmentedRingBuffer::SLOT_COUNT);
+
+    std::vector<uint8_t> out(size);
+    QCOMPARE(buffer.read(out.data(), out.size()), size);
+    QVERIFY(std::equal(frame.begin(), frame.end(), out.begin()));
+    QVERIFY(buffer.segment_count() <= SegmentedRingBuffer::SLOT_COUNT);
+    QVERIFY(buffer.free_count() <= SegmentedRingBuffer::SLOT_COUNT);
+  }
+
+  QVERIFY(buffer.write(frame.data(), frame.size()));
+  std::vector<uint8_t> out(size);
+  QCOMPARE(buffer.read(out.data(), out.size()), size);
+  QVERIFY(std::equal(frame.begin(), frame.end(), out.begin()));
+}
+
+void
 TestSegmentedRingBuffer::testNewerLapSlotNotReclaimed() {
   SegmentedRingBuffer buffer;
   const size_t size = SegmentedRingBuffer::SEGMENT_SIZE;
