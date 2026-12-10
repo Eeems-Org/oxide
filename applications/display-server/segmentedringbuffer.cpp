@@ -98,26 +98,25 @@ SegmentedRingBuffer::write(const void* data, size_t count) {
   size_t remaining = count;
   while (remaining > 0) {
     uint32_t slot = slot_of(cursor);
+    size_t room = SEGMENT_SIZE - offset_of(cursor);
+    size_t chunk = remaining < room ? remaining : room;
     char* segment = slotSegments[slot];
     if (segment == nullptr) {
+      // Hold the pool lock from the segment load through the instanceEnd
+      // store so a concurrent reclaim cannot detach the segment mid-write.
+      std::lock_guard<std::mutex> pool(m_poolMutex);
       segment = segments[slot].load(std::memory_order_acquire);
       if (segment == nullptr) {
-        std::lock_guard<std::mutex> pool(m_poolMutex);
         segment = acquire_segment(slot);
       }
       if (segment == nullptr) {
         return false;
       }
-      slotSegments[slot] = segment;
-    }
-    size_t room = SEGMENT_SIZE - offset_of(cursor);
-    size_t chunk = remaining < room ? remaining : room;
-    std::memcpy(segment + offset_of(cursor), bytes, chunk);
-    {
-      std::lock_guard<std::mutex> pool(m_poolMutex);
+      std::memcpy(segment + offset_of(cursor), bytes, chunk);
       instanceEnd[slot].store(
         cursor + static_cast<uint32_t>(chunk) - 1, std::memory_order_relaxed
       );
+      slotSegments[slot] = segment;
     }
     cursor += static_cast<uint32_t>(chunk);
     bytes += chunk;
@@ -162,21 +161,25 @@ SegmentedRingBuffer::wait_and_read(void* buf, size_t count) {
   }
   while (!m_interrupted.load(std::memory_order_acquire)) {
     std::optional<uint32_t> t = peekTail();
-    if (t.has_value()) {
+    if (t.has_value() && occupancy() >= count) {
       uint32_t tail = *t;
-      if (occupancy() >= count) {
-        size_t copied = copy_out(static_cast<char*>(buf), tail, count);
-        if (copied == count) {
-          const uint32_t new_tail = tail + static_cast<uint32_t>(count);
-          releaseTail(new_tail - 1);
-          reclaim_after_read(tail, static_cast<uint32_t>(count));
-          return copied;
-        }
+      size_t copied = copy_out(static_cast<char*>(buf), tail, count);
+      if (copied == count) {
+        const uint32_t new_tail = tail + static_cast<uint32_t>(count);
+        releaseTail(new_tail - 1);
+        reclaim_after_read(tail, static_cast<uint32_t>(count));
+        return copied;
+      }
+      return 0;
+    }
+    uint32_t h = head.load(std::memory_order_acquire);
+    while (head.load(std::memory_order_acquire) == h) {
+      if (head_interrupted.exchange(false)) {
         return 0;
       }
-    }
-    if (!waitForTail(0).has_value()) {
-      return 0;
+      if (!futex_wait(head, h, 0)) {
+        return 0;
+      }
     }
   }
   return 0;

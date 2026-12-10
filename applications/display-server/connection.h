@@ -21,7 +21,6 @@
 #include <atomic>
 #include <map>
 #include <memory>
-#include <mutex>
 
 #include "surface.h"
 class Surface;
@@ -105,7 +104,6 @@ private:
   std::map<unsigned short, DeviceInputBuffer> m_inputBuffers;
   std::atomic_flag m_closed = ATOMIC_FLAG_INIT;
   SegmentedRingBuffer clientBuffer;
-  std::mutex m_sendMutex;
   FlushThread* m_flush = nullptr;
   QTimer m_notRespondingTimer;
   QTimer m_pingTimer;
@@ -119,6 +117,6 @@ private:
     Blight::data_t data,
     std::function<void()> callback = nullptr
   );
-  bool send(Blight::header_t header, Blight::data_t data, ssize_t size);
+  void send(Blight::header_t header, Blight::data_t data, ssize_t size);
   void startFlushThread();
 };

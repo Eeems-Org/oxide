@@ -875,9 +875,8 @@ Connection::ack(
         return;
       }
       auto ack = Blight::message_t::create_ack(message.get(), size);
-      if (connection->send(ack, data, size)) {
-        O_DEBUG("[" << connection->id() << "]" << "Acked:" << ack.ackid << size)
-      }
+      connection->send(ack, data, size);
+      O_DEBUG("[" << connection->id() << "]" << "Acked:" << ack.ackid << size)
       if (callback != nullptr) {
         callback();
       }
@@ -890,16 +889,16 @@ Connection::ping() {
   if (!isRunning()) {
     return;
   }
-  if (!isStopped()) {
-    Blight::header_t ping{
-      {.type = Blight::MessageType::Ping, .ackid = ++pingId, .size = 0}
-    };
-    if (send(ping, nullptr, 0)) {
-#ifdef ACK_DEBUG
-      C_DEBUG("Ping" << ping.ackid);
-#endif
-    }
+  if (isStopped()) {
+    return;
   }
+  Blight::header_t ping{
+    {.type = Blight::MessageType::Ping, .ackid = ++pingId, .size = 0}
+  };
+#ifdef ACK_DEBUG
+  C_DEBUG("Ping" << ping.ackid);
+#endif
+  send(ping, nullptr, 0);
 }
 
 void
@@ -914,79 +913,63 @@ Connection::startFlushThread() {
   if (m_flush != nullptr) {
     return;
   }
-  FlushThread* flush = new FlushThread(clientBuffer, m_buffer, this);
-  connect(flush, &QThread::finished, this, [this, flush]() {
-    m_flush = nullptr;
-    flush->deleteLater();
+  m_flush = new FlushThread(clientBuffer, m_buffer, this);
+  connect(m_flush, &QThread::finished, this, [this]() {
+    auto* flush = m_flush;
+    if (flush != nullptr) {
+      m_flush = nullptr;
+      flush->deleteLater();
+    }
     if (!clientBuffer.empty()) {
       startFlushThread();
     }
   });
-  m_flush = flush;
-  flush->start();
+  m_flush->start();
 }
 
-bool
+void
 Connection::send(Blight::header_t header, Blight::data_t data, ssize_t size) {
-  if (m_buffer == nullptr) {
-    return false;
-  }
-  if (m_closed.test()) {
-    return false;
+  Q_ASSERT(QThread::currentThread() == this->thread());
+  Q_ASSERT(size == 0 || data != nullptr);
+  if (m_buffer == nullptr || m_closed.test()) {
+    return;
   }
   auto socket = m_buffer->get(1);
   if (socket == nullptr) {
-    return false;
+    return;
   }
-
-  std::vector<uint8_t> frame(
-    sizeof(Blight::header_t) + (data != nullptr && size > 0 ? size : 0)
-  );
+  std::vector<uint8_t> frame(sizeof(Blight::header_t) + size);
   std::memcpy(frame.data(), &header, sizeof(Blight::header_t));
-  if (data != nullptr && size > 0) {
+  if (size > 0) {
     std::memcpy(frame.data() + sizeof(Blight::header_t), data, size);
   }
-  const size_t frameSize = frame.size();
-
-  bool forceClose = false;
-
-  {
-    std::lock_guard<std::mutex> send(m_sendMutex);
-
-    const bool hasRoom = (socket->poll(POLLOUT) & POLLOUT) != 0;
-
-    if (!clientBuffer.empty() || !hasRoom) {
-      if (!clientBuffer.write(frame.data(), frameSize)) {
-        C_WARNING(
-          "Client buffer full (" << clientBuffer.size() << " bytes buffered, "
-                                 << frameSize << " byte frame refused, cap "
-                                 << SegmentedRingBuffer::MAX_BYTES
-                                 << " bytes), force-closing connection " << id()
-        );
-        forceClose = true;
-      } else {
-        emit buffered();
-        return true;
+  const size_t totalSize = frame.size();
+  size_t total = 0;
+  if (clientBuffer.empty()) {
+    while (total < totalSize && socket->poll(POLLOUT) & POLLOUT) {
+      int res = socket->write(
+        frame.data() + total,
+        std::min(totalSize - total, BlightProtocol::PacketSmall::MAX_DATA)
+      );
+      if (res >= 0) {
+        total += res;
+        continue;
       }
-    } else {
-      if (
-        socket->write(
-          reinterpret_cast<Blight::data_t>(&header), sizeof(Blight::header_t)
-        ) != sizeof(Blight::header_t)
-      ) {
-        C_WARNING("Failed to write message header:" << strerror(errno));
-        return false;
+      if (errno == EAGAIN || errno == EINTR) {
+        break;
       }
-      if (data != nullptr && size && socket->write(data, size) != size) {
-        C_WARNING("Failed to write message data:" << strerror(errno));
-        return false;
-      }
-      return true;
+      C_WARNING("Failed to write frame:" << strerror(errno));
+      close();
+      return;
+    }
+    if (total == totalSize) {
+      return;
     }
   }
-
-  if (forceClose) {
+  if (!clientBuffer.write(frame.data() + total, totalSize - total)) {
+    C_WARNING("Client buffer full, closing connection");
     close();
+    return;
   }
-  return false;
+  emit buffered();
 }
