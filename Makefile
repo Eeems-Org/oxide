@@ -41,18 +41,22 @@ clean: clean-base
 
 .NOTPARALLEL: release
 .PHONY: release
-release: clean-base build $(DIST)
-	# Force sentry makefile to regenerate so that install targets get when being build in toltecmk
+release: clean-base install
+
+.NOTPARALLEL: install
+.PHONY: install
+install: build $(DIST)
+	# Force sentry makefile to regenerate so that install targets get added when being build in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/sentry && make qmake
-	# Force cpptrace/sentry makefile to regenerate so that install targets get when being built in vbuild
+	# Force cpptrace/sentry makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/cpptrace && make qmake
-	# Force liboxide makefile to regenerate so that install targets get when being built in vbuild
+	# Force liboxide makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/liboxide && make qmake
-	# Force libblight makefile to regenerate so that install targets get when being built in vbuild
+	# Force libblight makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/libblight && make qmake
-	# Force libblight_protocol makefile to regenerate so that install targets get when being built in vbuild
+	# Force libblight_protocol makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/libblight_protocol && make qmake
-	# Force libghostty-vt makefile to regenerate so that install targets get when being built in vbuild
+	# Force libghostty-vt makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/libghostty-vt && make qmake
 	INSTALL_ROOT=$(DIST) $(MAKE) --output-sync=target -C $(BUILD)/$(BUILDNAME) install
 
@@ -161,7 +165,7 @@ build-rmppure: _build-rmppure
 
 .PHONY: build-amd64
 build-amd64: BUILDNAME=oxide-amd64
-build-amd64: release
+build-amd64: install
 
 .PHONY: _build-%
 _build-%: $(DIST)
@@ -171,7 +175,7 @@ _build-%: $(DIST)
 		--volume=$(CURDIR):/src \
 		--workdir=/src \
 		ghcr.io/eeems-org/oxide-toolchain:$(TOOLCHAIN)-$* \
-		bash -exc 'source $$ENVIRONMENT_SETUP; make FEATURES=$(FEATURES) release'
+		bash -exc 'source $$ENVIRONMENT_SETUP; make FEATURES=$(FEATURES) install'
 
 $(DIST):
 	mkdir -p $(DIST)
