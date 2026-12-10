@@ -112,12 +112,12 @@ SegmentedRingBuffer::write(const void* data, size_t count) {
       if (segment == nullptr) {
         return false;
       }
-      std::memcpy(segment + offset_of(cursor), bytes, chunk);
-      instanceEnd[slot].store(
-        cursor + static_cast<uint32_t>(chunk) - 1, std::memory_order_relaxed
-      );
       slotSegments[slot] = segment;
     }
+    std::memcpy(segment + offset_of(cursor), bytes, chunk);
+    instanceEnd[slot].store(
+      cursor + static_cast<uint32_t>(chunk) - 1, std::memory_order_relaxed
+    );
     cursor += static_cast<uint32_t>(chunk);
     bytes += chunk;
     remaining -= chunk;
@@ -160,6 +160,7 @@ SegmentedRingBuffer::wait_and_read(void* buf, size_t count) {
     return 0;
   }
   while (!m_interrupted.load(std::memory_order_acquire)) {
+    const uint32_t h = head.load(std::memory_order_acquire);
     std::optional<uint32_t> t = peekTail();
     if (t.has_value() && occupancy() >= count) {
       uint32_t tail = *t;
@@ -172,14 +173,11 @@ SegmentedRingBuffer::wait_and_read(void* buf, size_t count) {
       }
       return 0;
     }
-    uint32_t h = head.load(std::memory_order_acquire);
-    while (head.load(std::memory_order_acquire) == h) {
+    if (head.load(std::memory_order_acquire) == h) {
       if (head_interrupted.exchange(false)) {
         return 0;
       }
-      if (!futex_wait(head, h, 0)) {
-        return 0;
-      }
+      futex_wait(head, h, 0);
     }
   }
   return 0;

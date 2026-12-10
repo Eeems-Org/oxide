@@ -890,6 +890,7 @@ Connection::ping() {
     return;
   }
   if (isStopped()) {
+    m_pingTimer.start();
     return;
   }
   Blight::header_t ping{
