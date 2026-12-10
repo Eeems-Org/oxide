@@ -10,7 +10,6 @@
 #include <QFile>
 #include <QImage>
 #include <QList>
-#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QReadWriteLock>
@@ -18,7 +17,6 @@
 #include <QSocketNotifier>
 #include <QString>
 #include <QTimer>
-#include <QWaitCondition>
 
 #include <atomic>
 #include <map>
