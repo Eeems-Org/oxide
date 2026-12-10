@@ -11,11 +11,6 @@ PRE_TARGETDEPS += $$OUT_PWD/lib/libghostty-vt.so*
 ghostty_vt_build.target = $$OUT_PWD/lib/libghostty-vt.so*
 ghostty_vt_build.commands = \
     cd $$PWD/src && \
-    zig build \
-        -Demit-lib-vt \
-        -Dtarget=$$ZIG_TARGET \
-        -Doptimize=ReleaseFast \
-        --prefix $$ROOT_INSTALL_PATH && \
     zig build install \
         -Demit-lib-vt \
         -Dtarget=$$ZIG_TARGET \
