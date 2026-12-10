@@ -1,0 +1,9 @@
+{
+  "ignore": [
+    "LICENSE.md",
+    "CODE_OF_CONDUCT.md",
+    "shared/cpptrace/src/*",
+    "shared/libghostty-vt/src/*",
+    "shared/sentry/src/*"
+  ]
+}

@@ -1,0 +1,6 @@
+# agentty's project state. Derived data (retrieval indexes, caches)
+# lives here and should not be committed.
+# Delete a line to start tracking something; agentty won't rewrite this.
+*
+!.gitignore
+!hooks.json
