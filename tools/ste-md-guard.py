@@ -11,53 +11,134 @@ import sys
 WRITE_TOOLS = {"edit", "write", "apply_patch", "replace"}
 
 
-def extract_path(tool_name, tool_input):
-    path = tool_input.get("file_path") or tool_input.get("path") or ""
-    if path:
-        return path
-    if tool_name == "apply_patch":
-        import re
-        # The target lives in the patch header, not in a dedicated field.
-        patch = tool_input.get("patch") or ""
-        for line in patch.splitlines():
-            match = re.match(r"^\+\+\+ b/(.+)$", line)
-            if match:
-                return match.group(1)
+def extract_path(tool_name, tool_input) -> str:
+    return tool_input.get("file_path") or tool_input.get("path") or ""
+
+
+def parse_patch_targets(patch) -> list[tuple[str, list[str]]]:
+    """Split a patch into (path, body) for every file it touches. The body
+    holds that file's patch lines: hunk headers, context, and changes."""
+    import re  # noqa: PLC0415
+    targets = []
+    path = None
+    body = []
+
+    def flush() -> None:
+        if path is not None:
+            targets.append((path, body))
+
+    for line in patch.splitlines():
+        header = re.match(r"^\+\+\+ b/(.+)$", line)
+        name = header.group(1) if header else None
+        if name is None:
             for prefix in ("*** Update File:", "*** Add File:"):
                 if line.startswith(prefix):
-                    return line[len(prefix):].strip()
-    return ""
+                    name = line[len(prefix):].strip()
+                    break
+        if name is not None:
+            flush()
+            path, body = name, []
+        elif path is not None:
+            body.append(line)
+    flush()
+    return targets
 
 
-def extract_patch_text(patch):
-    """Keep only the added lines of a unified diff or Codex-style patch."""
-    added = []
-    for line in patch.splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            added.append(line[1:])
-    return "\n".join(added)
+def _read_file(path, cwd) -> str | None:
+    import os  # noqa: PLC0415
+    full = path if os.path.isabs(path) else os.path.join(cwd or "", path)
+    try:
+        with open(full, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
 
 
-def extract_text(tool_name, tool_input):
+def _apply_hunks(contents, body) -> tuple[str, list[int]] | None:
+    """Apply unified-diff hunks to the file contents. Returns the proposed
+    text and the 1-based line numbers it changed, or None when the hunks do
+    not match the file on disk."""
+    import re  # noqa: PLC0415
+    lines = contents.splitlines()
+    out = []
+    changed = []
+    pos = 0
+    in_hunk = False
+    for line in body:
+        hunk = re.match(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@", line)
+        if hunk:
+            start = int(hunk.group(1)) - 1
+            if start > len(lines):
+                return None
+            out.extend(lines[pos:start])
+            pos = start
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("+"):
+            out.append(line[1:])
+            changed.append(len(out))
+        elif line.startswith(("-", " ")):
+            # Context and removed lines must match the file on disk.
+            if pos >= len(lines) or lines[pos] != line[1:]:
+                return None
+            pos += 1
+            if line.startswith(" "):
+                out.append(lines[pos - 1])
+        elif line.startswith("\\"):
+            continue  # "\ No newline at end of file"
+    out.extend(lines[pos:])
+    return "\n".join(out), changed
+
+
+def build_targets(tool_name, tool_input, cwd) -> list[tuple[str, str, set[int] | None]]:
+    """Return [(path, proposed text, changed lines)] per target. Changed
+    lines is None when the whole proposed text counts as the change."""
     if tool_name == "apply_patch":
-        return extract_patch_text(tool_input.get("patch") or "")
-    # write carries the whole file in "content"; edit and replace carry only
-    # the replacement snippet, so lint the snippet on its own.
-    return (
+        targets = []
+        for path, body in parse_patch_targets(tool_input.get("patch") or ""):
+            contents = _read_file(path, cwd)
+            if contents is not None:
+                applied = _apply_hunks(contents, body)
+                if applied:
+                    proposed, changed = applied
+                    targets.append((path, proposed, set(changed)))
+                    continue
+            # New file or hunks that do not match: lint the added lines only.
+            added = [l[1:] for l in body if l.startswith("+") and not l.startswith("+++")]
+            targets.append((path, "\n".join(added), None))
+        return targets
+
+    path = extract_path(tool_name, tool_input)
+    if not path:
+        return []
+    new = (
         tool_input.get("content")
         or tool_input.get("new_string")
         or tool_input.get("new_text")
         or ""
     )
+    if tool_name == "write":
+        return [(path, new, None)]
+    old = tool_input.get("old_string") or tool_input.get("old_text") or ""
+    contents = _read_file(path, cwd)
+    if old and contents is not None and old in contents:
+        proposed = contents.replace(old, new, 1)
+        first = contents[:contents.index(old)].count("\n")  # 0-based line
+        span = new.count("\n") + 1
+        return [(path, proposed, set(range(first + 1, first + span + 1)))]
+    # File missing or old text not found: fall back to the snippet alone.
+    return [(path, new, None)]
 
 
-def deny(reason):
+def deny(reason) -> int:
     """Exit 2 blocks the call; stderr is the reason the model reads."""
     print(reason, file=sys.stderr)
     return 2
 
 
-def note(text):
+def note(text) -> int:
     """Exit 0 with a JSON note the model reads alongside the result."""
     print(json.dumps({
         "hookSpecificOutput": {
@@ -68,7 +149,7 @@ def note(text):
     return 0
 
 
-def _load_config(cfg_path):
+def _load_config(cfg_path) -> dict:
     try:
         with open(cfg_path, encoding="utf-8") as f:
             return json.load(f)
@@ -76,17 +157,18 @@ def _load_config(cfg_path):
         return {}
 
 
-def _ignored(path, cwd, globs):
-    import fnmatch
-    p = path.replace("\\", "/")
+def _ignored(path, cwd, globs) -> bool:
+    import fnmatch  # noqa: PLC0415
+    import posixpath  # noqa: PLC0415
+    p = posixpath.normpath(path.replace("\\", "/"))
     if cwd:
-        c = cwd.replace("\\", "/").rstrip("/")
+        c = posixpath.normpath(cwd.replace("\\", "/"))
         if p.startswith(c + "/"):
             p = p[len(c) + 1:]
     return any(fnmatch.fnmatchcase(p, g) for g in globs)
 
 
-def main():
+def main() -> int:
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
@@ -97,46 +179,68 @@ def main():
         return 0
 
     tool_input = payload.get("tool_input") or {}
-    path = extract_path(tool_name, tool_input)
-    if not path.lower().endswith(".md"):
+    targets = build_targets(tool_name, tool_input, payload.get("cwd", ""))
+    if not any(p.lower().endswith(".md") for p, _, _ in targets):
         return 0
 
     # Markdown path only: load the heavier modules here, never for other files.
-    import os
-    import subprocess
+    import os  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
 
     cfg = _load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ste-ignore.json"))
-    if _ignored(path, payload.get("cwd", ""), cfg.get("ignore", [])):
-        return 0
-
-    text = extract_text(tool_name, tool_input)
-    if not text.strip():
-        return 0
-
+    ignore = cfg.get("ignore", [])
+    cwd = payload.get("cwd", "")
     linter = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ste-lint.py")
     if not os.path.isfile(linter):
         return note(
             f"ste-md-guard: {linter} is missing, so the markdown edit was not linted."
         )
 
-    try:
-        proc = subprocess.run(
-            [sys.executable, linter],
-            input=text,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-    except OSError as exc:
-        return note(f"ste-md-guard: could not run ste-lint.py ({exc}).")
+    for path, text, region in targets:
+        if not path.lower().endswith(".md"):
+            continue
+        if _ignored(path, cwd, ignore):
+            continue
+        if not text.strip():
+            continue
+        try:
+            proc = subprocess.run(
+                [sys.executable, linter, "--json"],
+                input=text,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except OSError as exc:
+            return note(f"ste-md-guard: could not run ste-lint.py ({exc}).")
 
-    if proc.returncode == 0:
-        return 0
-
-    findings = (proc.stdout or proc.stderr).strip()
-    return deny(
-        f"ste-lint.py rejected this markdown change (ASD-STE100 rules):\n{findings}"
-    )
+        if proc.returncode == 0:
+            continue
+        try:
+            violations = json.loads(proc.stdout).get("violations", [])
+        except (json.JSONDecodeError, ValueError):
+            return deny(
+                f"ste-lint.py rejected this markdown change in {path} "
+                f"(ASD-STE100 rules):\n{(proc.stdout or proc.stderr).strip()}"
+            )
+        # Judge only the lines this call changed: the rest of the document
+        # may carry violations that this edit did not introduce.
+        hard = [
+            v for v in violations
+            if v.get("level") == "advisory-free"
+            and (region is None or v.get("line") in region)
+        ]
+        if hard:
+            listing = "\n".join(
+                f"line {v.get('line')}: {v.get('rule')}: {v.get('message')}"
+                for v in hard
+            )
+            return deny(
+                f"ste-lint.py rejected this markdown change in {path} "
+                f"(ASD-STE100 rules):\n{listing}"
+            )
+    return 0
 
 
 if __name__ == "__main__":

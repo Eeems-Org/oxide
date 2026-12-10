@@ -29,7 +29,7 @@ IRREGULAR_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|bu
 PASSIVE_PARTICIPLES = "given|taken|made|done|found|seen|known|shown|written|built|sent|set|run|read|kept|held|left|put"
 MODAL_PERFECT_PREFIX = re.compile(
     r"\b(?:may|might|could|should|would|must|can|will|shall)"
-    r"(?:\s+not|n['’]t)?\s+$", re.I,
+    r"(?:\s+not|n['’]t)?\s+$", re.IGNORECASE,
 )
 
 RULES = [
@@ -37,20 +37,20 @@ RULES = [
      re.compile(r";"),
      "STE bans the semicolon (Rule 8.1). Split into separate sentences."),
     ("phrasal-verb", "advisory-free",
-     re.compile(r"\b(spin(?:ning|s)? up|spun up|reach(?:ing|es|ed)? out|div(?:e|es|ing|ed) into|dove into|kick(?:ing|s|ed)? off|circl(?:e|es|ing|ed) back|touch(?:ing|es|ed)? base)\b", re.I),
+     re.compile(r"\b(spin(?:ning|s)? up|spun up|reach(?:ing|es|ed)? out|div(?:e|es|ing|ed) into|dove into|kick(?:ing|s|ed)? off|circl(?:e|es|ing|ed) back|touch(?:ing|es|ed)? base)\b", re.IGNORECASE),
      "Soft phrasal verb. Use the single plain verb (start, contact, read, begin)."),
     ("marketing-adjective", "advisory-free",
-     re.compile(r"\b(seamless(?:ly)?|robust(?:ly)?|cutting-edge|effortless(?:ly)?|blazing[- ]fast|world-class|state-of-the-art|game-chang(?:ing|er))\b", re.I),
+     re.compile(r"\b(seamless(?:ly)?|robust(?:ly)?|cutting-edge|effortless(?:ly)?|blazing[- ]fast|world-class|state-of-the-art|game-chang(?:ing|er))\b", re.IGNORECASE),
      "Marketing adjective. Delete, or replace with the measurement that earns the claim."),
     ("nominalization", "advisory-free",
-     re.compile(r"\b(perform|performs|performed|conduct|conducts|conducted|carry out|carries out|carried out)\s+(?:a|an|the)\s+\w+(?:tion|sion|ment|ance|ence|ysis)\b", re.I),
+     re.compile(r"\b(perform|performs|performed|conduct|conducts|conducted|carry out|carries out|carried out)\s+(?:a|an|the)\s+\w+(?:tion|sion|ment|ance|ence|ysis)\b", re.IGNORECASE),
      "Action frozen into a noun. Use the verb (analyze, not perform an analysis of)."),
     ("passive-voice", "advisory",
-     re.compile(r"\b(is|are|was|were|been|being)\s+(\w+ed|" + PASSIVE_PARTICIPLES + r")\b(?!\s+(?:to|for|by)\s+\w+ing)", re.I),
+     re.compile(r"\b(is|are|was|were|been|being)\s+(\w+ed|" + PASSIVE_PARTICIPLES + r")\b(?!\s+(?:to|for|by)\s+\w+ing)", re.IGNORECASE),
      "Possible passive voice. Name the actor and use an active verb, unless the actor is unknown or irrelevant."),
     ("present-perfect", "advisory",
      # modal + perfect infinitive ("may have failed") is a protected hedge, not present perfect
-     re.compile(r"(?<!\bmay )(?<!\bmight )(?<!\bcould )(?<!\bshould )(?<!\bwould )(?<!\bmust )\b(has|have|had)\s+(?:been\s+)?(?:\w+(?:ed|en)|" + IRREGULAR_PARTICIPLES + r")\b", re.I),
+     re.compile(r"(?<!\bmay )(?<!\bmight )(?<!\bcould )(?<!\bshould )(?<!\bwould )(?<!\bmust )\b(has|have|had)\s+(?:been\s+)?(?:\w+(?:ed|en)|" + IRREGULAR_PARTICIPLES + r")\b", re.IGNORECASE),
      "Compound tense. Use simple past/present unless current relevance is the point (then keep and flag)."),
 ]
 
@@ -72,25 +72,25 @@ SYNONYM_GROUPS = [
 
 MAX_WORDS = 25  # descriptions cap; instructions cap is 20 but undetectable without context
 
-CODE_FENCE = re.compile(r"^(```|~~~)")
-INLINE_CODE = re.compile(r"`[^`]*`")
+FENCE_MARK = re.compile(r"^(`{3,}|~{3,})")
+INLINE_CODE = re.compile(r"(`+)(?!`)(.*?)(?<!`)\1(?!`)")
 URL = re.compile(r"https?://[^\s)]+")
 LIST_ITEM_START = re.compile(
     r"^(?P<indent> {0,3})(?P<marker>[-*+]|[0-9]+[.)])(?P<gap> +)(?P<body>.*)$"
 )
-CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.I)
+CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.IGNORECASE)
 TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
 
 
-def _word_re(base):
-    return re.compile(r"\b" + base + r"(?:s|es|ed|d|ing)?\b", re.I)
+def _word_re(base) -> re.Pattern:
+    return re.compile(r"\b" + base + r"(?:s|es|ed|d|ing)?\b", re.IGNORECASE)
 
 
-def _leading_spaces(line):
+def _leading_spaces(line) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def _is_list_continuation(line, content_indent):
+def _is_list_continuation(line, content_indent) -> bool:
     if not line.strip():
         return True
     if LIST_ITEM_START.match(line):
@@ -98,7 +98,7 @@ def _is_list_continuation(line, content_indent):
     return _leading_spaces(line) >= content_indent
 
 
-def _split_table_row(line):
+def _split_table_row(line) -> list[tuple[str, int]] | None:
     """Return trimmed table cells and their zero-based source columns.
 
     A pipe must separate at least two cells. Escaped pipes stay in their cell.
@@ -128,7 +128,7 @@ def _split_table_row(line):
     return cells
 
 
-def _markdown_table_cells(lines):
+def _markdown_table_cells(lines) -> dict[int, list[tuple[str, int]]]:
     """Map ordinary Markdown table rows to their prose cells.
 
     The separator row anchors detection, so pipe-containing prose is not
@@ -158,19 +158,33 @@ def _markdown_table_cells(lines):
     return table_cells
 
 
-def _dangling_conjunction_findings(text, filename):
+def _fence_transition(stripped, opening) -> tuple[str | None, bool]:
+    """CommonMark fence state. `opening` is None outside a block or the
+    delimiter that opened it. A delimiter opens a block; the same character
+    with at least the opening length and no info string closes it. Returns
+    (new state, is delimiter line)."""
+    mark = FENCE_MARK.match(stripped)
+    if not mark:
+        return opening, False
+    delim = mark.group(1)
+    if opening is None:
+        return delim, True
+    rest = stripped[len(delim):]
+    if delim[0] == opening[0] and len(delim) >= len(opening) and not rest.strip():
+        return None, True
+    return opening, True
+
+
+def _dangling_conjunction_findings(text, filename) -> list[dict]:
     lines = text.splitlines()
     findings = []
-    in_fence = False
+    in_fence = None
     index = 0
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
-        if CODE_FENCE.match(stripped):
-            in_fence = not in_fence
-            index += 1
-            continue
-        if in_fence:
+        in_fence, is_delim = _fence_transition(stripped, in_fence)
+        if is_delim or in_fence:
             index += 1
             continue
         start = LIST_ITEM_START.match(line)
@@ -183,16 +197,13 @@ def _dangling_conjunction_findings(text, filename):
                           + len(start.group("gap")))
         item_lines = [(index, start.group("body"))]
         next_index = index + 1
-        item_fence = False
+        item_fence = None
         while next_index < len(lines):
             candidate = lines[next_index]
             candidate_stripped = candidate.strip()
-            if CODE_FENCE.match(candidate_stripped):
-                # Fence delimiters are state markers, not meaningful item lines.
-                item_fence = not item_fence
-                next_index += 1
-                continue
-            if item_fence:
+            # Fence delimiters are state markers, not meaningful item lines.
+            item_fence, is_delim = _fence_transition(candidate_stripped, item_fence)
+            if is_delim or item_fence:
                 next_index += 1
                 continue
             if not _is_list_continuation(candidate, content_indent):
@@ -239,27 +250,30 @@ def _dangling_conjunction_findings(text, filename):
     return findings
 
 
-def _url_spans(line):
+def _url_spans(line) -> list[tuple[int, int]]:
     return [(m.start(), m.end()) for m in URL.finditer(line)]
 
 
-def lint(text, filename="<stdin>"):
+def _mask_inline_code(text) -> str:
+    """Blank code spans in place so reported offsets match the source line."""
+    return INLINE_CODE.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def lint(text, filename="<stdin>") -> tuple[list[dict], int]:
     findings = []
     words_total = 0
-    in_fence = False
+    in_fence = None
     lines = text.splitlines()
     table_cells = _markdown_table_cells(lines)
     # first occurrence of each synonym-group member: (group_idx, base) -> (line, col, match)
     seen_synonyms = {}
     for lineno, raw_line in enumerate(lines, 1):
-        if CODE_FENCE.match(raw_line.strip()):
-            in_fence = not in_fence
-            continue
-        if in_fence:
+        in_fence, is_delim = _fence_transition(raw_line.strip(), in_fence)
+        if is_delim or in_fence:
             continue
         segments = table_cells.get(lineno - 1, [(raw_line, 0)])
         for segment, source_column in segments:
-            line = INLINE_CODE.sub("", segment)
+            line = _mask_inline_code(segment)
             words_total += len(line.split())
             spans = _url_spans(line)
             for rule_id, level, pattern, msg in RULES:
@@ -283,14 +297,49 @@ def lint(text, filename="<stdin>"):
                         seen_synonyms[(gi, base)] = (
                             lineno, source_column + m.start() + 1, m.group(0)
                         )
-            for sent in re.split(r"(?<=[.!?])\s+", line):
-                n = len(sent.split())
-                if n > MAX_WORDS:
-                    findings.append({"file": filename, "line": lineno,
-                                     "col": source_column + 1,
-                                     "rule": "long-sentence", "level": "advisory-free",
-                                     "match": f"{n} words",
-                                     "message": f"Sentence has {n} words (cap {MAX_WORDS}). Split it."})
+    # Soft wrap: prose continues across plain lines. Join a unit's lines
+    # before counting words, so a wrapped sentence over the cap is caught
+    # as a whole. Paragraph, list-item, heading, and table-cell boundaries
+    # each start a new unit.
+    units = []  # (start line, start column, list of line texts)
+    unit = None
+    for lineno, raw_line in enumerate(lines, 1):
+        in_fence, is_delim = _fence_transition(raw_line.strip(), in_fence)
+        if is_delim and unit is not None:
+            units.append(unit)
+            unit = None
+        if is_delim or in_fence:
+            continue
+        stripped = raw_line.strip()
+        if not stripped:
+            if unit is not None:
+                units.append(unit)
+                unit = None
+            continue
+        if (lineno - 1) in table_cells:
+            if unit is not None:
+                units.append(unit)
+                unit = None
+            for segment, source_column in table_cells[lineno - 1]:
+                units.append((lineno, source_column, [_mask_inline_code(segment)]))
+            continue
+        if unit is None or LIST_ITEM_START.match(stripped) or stripped.startswith("#"):
+            if unit is not None:
+                units.append(unit)
+            unit = (lineno, 0, [_mask_inline_code(stripped)])
+        else:
+            unit[2].append(_mask_inline_code(stripped))
+    if unit is not None:
+        units.append(unit)
+    for start_lineno, start_column, parts in units:
+        for sent in re.split(r"(?<=[.!?])\s+", " ".join(parts)):
+            n = len(sent.split())
+            if n > MAX_WORDS:
+                findings.append({"file": filename, "line": start_lineno,
+                                 "col": start_column + 1,
+                                 "rule": "long-sentence", "level": "advisory-free",
+                                 "match": f"{n} words",
+                                 "message": f"Sentence has {n} words (cap {MAX_WORDS}). Split it."})
     # synonym rotation: flag each member after the first, at its first occurrence
     for gi, group in enumerate(SYNONYM_GROUPS):
         present = [(seen_synonyms[(gi, b)], b) for b in group if (gi, b) in seen_synonyms]
@@ -307,7 +356,7 @@ def lint(text, filename="<stdin>"):
     return findings, words_total
 
 
-def report(findings, words_total, as_json, hard_count, baseline):
+def report(findings, words_total, as_json, hard_count, baseline) -> None:
     rate = round(len(findings) * 100 / words_total, 1) if words_total else 0.0
     if as_json:
         print(json.dumps({"violations": findings, "count": len(findings),
@@ -321,7 +370,7 @@ def report(findings, words_total, as_json, hard_count, baseline):
     print("Hedges/modality (may, might, could) are never flagged: confidence is content.")
 
 
-def selftest():
+def selftest() -> None:
     bad = ("The panel is removed; spin up the job. "
            "Perform an analysis of the seamless log. "
            "We have received the report.")
@@ -418,17 +467,45 @@ def selftest():
     assert not any(f["rule"] == "dangling-conjunction" for f in findings), findings
     findings, _ = lint("~~~\n- code and\n~~~")
     assert not any(f["rule"] == "dangling-conjunction" for f in findings)
+    # A shorter or mismatched fence inside a block stays code.
+    findings, _ = lint("````text\n```\nThe setup runs; it stops the tool.\n````")
+    assert not any(f["rule"] == "semicolon" for f in findings), findings
+    findings, _ = lint("```\n~~~\nThe setup runs; it stops the tool.\n```")
+    assert not any(f["rule"] == "semicolon" for f in findings), findings
+    findings, _ = lint("````text\n```\n- Start the task and\n````")
+    assert not any(f["rule"] == "dangling-conjunction" for f in findings), findings
     findings, _ = lint(("word " * 30).strip() + ".")
     assert any(f["rule"] == "long-sentence" for f in findings)
+    # Soft-wrapped sentences are joined before the word count.
+    wrapped = ("word " * 20).strip() + " and\n" + ("word " * 7).strip() + "."
+    findings, _ = lint(wrapped)
+    assert any(f["rule"] == "long-sentence" for f in findings), findings
+    # Boundaries stay separate: two short sentences on two lines do not merge.
+    findings, _ = lint(("word " * 20).strip() + ".\n" + ("word " * 20).strip() + ".")
+    assert not any(f["rule"] == "long-sentence" for f in findings), findings
+    # A wrapped list item is one unit and counts as a whole.
+    findings, _ = lint("- " + ("word " * 15).strip() + " and\n  " + ("word " * 12).strip() + ".")
+    assert any(f["rule"] == "long-sentence" for f in findings), findings
+    # Inline code spans keep source offsets: the semicolon sits at column 31.
+    findings, _ = lint("Check the `value` and the path;")
+    semis = [f for f in findings if f["rule"] == "semicolon"]
+    assert len(semis) == 1 and semis[0]["col"] == 31, semis
+    # Multi-backtick spans enclose their full content.
+    findings, _ = lint("Check the ``foo bar; baz`` and the path.")
+    assert not any(f["rule"] == "semicolon" for f in findings), findings
+    findings, _ = lint("Check the ``foo ` bar`` and the path;")
+    semis = [f for f in findings if f["rule"] == "semicolon"]
+    assert len(semis) == 1, semis
     # Markdown table syntax is layout, not prose. Each cell stays lintable.
     short_cell = " ".join(f"term{number}" for number in range(1, 25)) + "."
     for table in (
-            "| Label | Detail |\n"
-            "| --- | --- |\n"
-            f"| Clear | {short_cell} |",
-            "Label | Detail\n"
-            "--- | ---\n"
-            f"Clear | {short_cell}"):
+            ("| Label | Detail |\n"
+             "| --- | --- |\n"
+             f"| Clear | {short_cell} |"),
+            ("Label | Detail\n"
+             "--- | ---\n"
+             f"Clear | {short_cell}"),
+    ):
         findings, words_total = lint(table)
         assert not any(f["rule"] == "long-sentence" for f in findings), findings
         assert words_total == 27, words_total
@@ -454,7 +531,7 @@ def selftest():
     print("selftest OK")
 
 
-def main(argv):
+def main(argv) -> int:
     if "--selftest" in argv:
         selftest()
         return 0
@@ -478,7 +555,8 @@ def main(argv):
     findings, words_total = [], 0
     if paths:
         for p in paths:
-            f, w = lint(open(p, encoding="utf-8").read(), filename=p)
+            with open(p, encoding="utf-8") as fh:
+                f, w = lint(fh.read(), filename=p)
             findings.extend(f)
             words_total += w
     else:
