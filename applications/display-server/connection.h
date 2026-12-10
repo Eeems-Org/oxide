@@ -17,7 +17,6 @@
 #include <QRect>
 #include <QSocketNotifier>
 #include <QString>
-#include <QThread>
 #include <QTimer>
 #include <QWaitCondition>
 
@@ -40,49 +39,7 @@ class Connection;
 
 class FlushThread;
 
-class ReadThread : public QThread {
-  Q_OBJECT
-
-public:
-  ReadThread(
-    std::shared_ptr<BlightProtocol::RingSocket> socket,
-    QPointer<Connection> connection
-  );
-
-  void stop();
-
-protected:
-  void run();
-
-private:
-  std::shared_ptr<BlightProtocol::RingSocket> m_socket;
-  QPointer<Connection> m_connection;
-  std::atomic<bool> m_stop{false};
-};
-
-class FlushThread : public QThread {
-  Q_OBJECT
-
-public:
-  FlushThread(
-    SegmentedRingBuffer& staging,
-    std::atomic<bool>& flushBusy,
-    std::shared_ptr<BlightProtocol::DuplexRingSocket> socket,
-    QPointer<Connection> connection
-  );
-
-  void stop();
-
-protected:
-  void run();
-
-private:
-  SegmentedRingBuffer& m_staging;
-  std::atomic<bool>& m_flushBusy;
-  std::shared_ptr<BlightProtocol::DuplexRingSocket> m_socket;
-  QPointer<Connection> m_connection;
-  std::atomic<bool> m_stop{false};
-};
+class ReadThread;
 
 class Connection : public QObject {
   Q_OBJECT

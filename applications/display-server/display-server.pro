@@ -22,8 +22,10 @@ SOURCES += \
     dbusinterface.cpp \
     evdevdevice.cpp \
     evdevhandler.cpp \
+    flushthread.cpp \
     guithread.cpp \
     main.cpp \
+    readthread.cpp \
     segmentedringbuffer.cpp \
     surface.cpp \
     surfacewidget.cpp
@@ -60,7 +62,9 @@ HEADERS += \
     dbusinterface.h \
     evdevdevice.h \
     evdevhandler.h \
+    flushthread.h \
     guithread.h \
+    readthread.h \
     segmentedringbuffer.h \
     surface.h \
     surfacewidget.h
