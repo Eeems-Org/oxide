@@ -64,7 +64,7 @@ icons.path = $$ICONS_INSTALL_PATH
 INSTALLS += icons
 
 system(qdbusxml2cpp -N -p wpa_supplicant.h:wpa_supplicant.cpp fi.w1.wpa_supplicant1.xml)
-system(bash -c 'cd ../../; clang-format --fallback-style=mozilla -i applications/system-service/wpa_supplicant.h:wpa_supplicant.cpp applications/system-service/wpa_supplicant.h:wpa_supplicant.h')
+system(clang-format --fallback-style=mozilla -i $$PWD/wpa_supplicant.h $$PWD/wpa_supplicant.cpp)
 
 DBUS_INTERFACES += org.freedesktop.login1.xml
 

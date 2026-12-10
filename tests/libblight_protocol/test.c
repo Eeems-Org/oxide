@@ -247,7 +247,7 @@ test_blight_message_from_socket_blocking_waits() {
   int res = -1;
   blight_message_t* msg = NULL;
 
-  void* reader_fn() {
+  void* reader_fn(void*) {
     atomic_store(&ready, true);
     res = blight_message_from_socket(fd, &msg);
     return NULL;
