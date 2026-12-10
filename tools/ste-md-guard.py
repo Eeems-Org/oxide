@@ -7,6 +7,7 @@ Hard violations deny the tool call: exit 2 blocks, and stderr carries the reason
 """
 import json
 import sys
+from collections import Counter
 
 WRITE_TOOLS = {"edit", "write", "apply_patch", "replace"}
 
@@ -18,7 +19,7 @@ def extract_path(tool_name, tool_input) -> str:
 def parse_patch_targets(patch) -> list[tuple[str, list[str]]]:
     """Split a patch into (path, body) for every file it touches. The body
     holds that file's patch lines: hunk headers, context, and changes."""
-    import re  # noqa: PLC0415
+    import re
     targets = []
     path = None
     body = []
@@ -45,7 +46,7 @@ def parse_patch_targets(patch) -> list[tuple[str, list[str]]]:
 
 
 def _read_file(path, cwd) -> str | None:
-    import os  # noqa: PLC0415
+    import os
     full = path if os.path.isabs(path) else os.path.join(cwd or "", path)
     try:
         with open(full, encoding="utf-8") as f:
@@ -54,14 +55,12 @@ def _read_file(path, cwd) -> str | None:
         return None
 
 
-def _apply_hunks(contents, body) -> tuple[str, list[int]] | None:
+def _apply_hunks(contents, body) -> str | None:
     """Apply unified-diff hunks to the file contents. Returns the proposed
-    text and the 1-based line numbers it changed, or None when the hunks do
-    not match the file on disk."""
-    import re  # noqa: PLC0415
+    text, or None when the hunks do not match the file on disk."""
+    import re
     lines = contents.splitlines()
     out = []
-    changed = []
     pos = 0
     in_hunk = False
     for line in body:
@@ -78,7 +77,6 @@ def _apply_hunks(contents, body) -> tuple[str, list[int]] | None:
             continue
         if line.startswith("+"):
             out.append(line[1:])
-            changed.append(len(out))
         elif line.startswith(("-", " ")):
             # Context and removed lines must match the file on disk.
             if pos >= len(lines) or lines[pos] != line[1:]:
@@ -89,21 +87,21 @@ def _apply_hunks(contents, body) -> tuple[str, list[int]] | None:
         elif line.startswith("\\"):
             continue  # "\ No newline at end of file"
     out.extend(lines[pos:])
-    return "\n".join(out), changed
+    return "\n".join(out)
 
 
-def build_targets(tool_name, tool_input, cwd) -> list[tuple[str, str, set[int] | None]]:
-    """Return [(path, proposed text, changed lines)] per target. Changed
-    lines is None when the whole proposed text counts as the change."""
+def build_targets(tool_name, tool_input, cwd) -> list[tuple[str, str, str | None]]:
+    """Return [(path, proposed text, baseline text)] per target. The baseline
+    is None when the proposed text is the whole footprint (write, or patch
+    hunks that do not match the file on disk)."""
     if tool_name == "apply_patch":
         targets = []
         for path, body in parse_patch_targets(tool_input.get("patch") or ""):
             contents = _read_file(path, cwd)
             if contents is not None:
-                applied = _apply_hunks(contents, body)
-                if applied:
-                    proposed, changed = applied
-                    targets.append((path, proposed, set(changed)))
+                proposed = _apply_hunks(contents, body)
+                if proposed is not None:
+                    targets.append((path, proposed, contents))
                     continue
             # New file or hunks that do not match: lint the added lines only.
             added = [l[1:] for l in body if l.startswith("+") and not l.startswith("+++")]
@@ -124,10 +122,7 @@ def build_targets(tool_name, tool_input, cwd) -> list[tuple[str, str, set[int] |
     old = tool_input.get("old_string") or tool_input.get("old_text") or ""
     contents = _read_file(path, cwd)
     if old and contents is not None and old in contents:
-        proposed = contents.replace(old, new, 1)
-        first = contents[:contents.index(old)].count("\n")  # 0-based line
-        span = new.count("\n") + 1
-        return [(path, proposed, set(range(first + 1, first + span + 1)))]
+        return [(path, contents.replace(old, new, 1), contents)]
     # File missing or old text not found: fall back to the snippet alone.
     return [(path, new, None)]
 
@@ -149,6 +144,25 @@ def note(text) -> int:
     return 0
 
 
+def _finding_key(v) -> tuple:
+    return (v.get("rule"), v.get("match"), v.get("message"))
+
+
+def _hard_counts(text, linter) -> Counter:
+    """Hard-finding keys of a lint run on text, as a Counter."""
+    import subprocess
+    proc = subprocess.run([sys.executable, linter, "--json"], input=text,
+                          capture_output=True, text=True, timeout=20, check=False)
+    if proc.returncode == 0:
+        return Counter()
+    try:
+        violations = json.loads(proc.stdout).get("violations", [])
+    except (json.JSONDecodeError, ValueError):
+        return Counter()
+    return Counter(_finding_key(v) for v in violations
+                   if v.get("level") == "advisory-free")
+
+
 def _load_config(cfg_path) -> dict:
     try:
         with open(cfg_path, encoding="utf-8") as f:
@@ -158,8 +172,8 @@ def _load_config(cfg_path) -> dict:
 
 
 def _ignored(path, cwd, globs) -> bool:
-    import fnmatch  # noqa: PLC0415
-    import posixpath  # noqa: PLC0415
+    import fnmatch
+    import posixpath
     p = posixpath.normpath(path.replace("\\", "/"))
     if cwd:
         c = posixpath.normpath(cwd.replace("\\", "/"))
@@ -184,8 +198,8 @@ def main() -> int:
         return 0
 
     # Markdown path only: load the heavier modules here, never for other files.
-    import os  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
+    import os
+    import subprocess
 
     cfg = _load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ste-ignore.json"))
     ignore = cfg.get("ignore", [])
@@ -196,7 +210,7 @@ def main() -> int:
             f"ste-md-guard: {linter} is missing, so the markdown edit was not linted."
         )
 
-    for path, text, region in targets:
+    for path, text, baseline in targets:
         if not path.lower().endswith(".md"):
             continue
         if _ignored(path, cwd, ignore):
@@ -224,13 +238,24 @@ def main() -> int:
                 f"ste-lint.py rejected this markdown change in {path} "
                 f"(ASD-STE100 rules):\n{(proc.stdout or proc.stderr).strip()}"
             )
-        # Judge only the lines this call changed: the rest of the document
-        # may carry violations that this edit did not introduce.
-        hard = [
-            v for v in violations
-            if v.get("level") == "advisory-free"
-            and (region is None or v.get("line") in region)
-        ]
+        hard = [v for v in violations if v.get("level") == "advisory-free"]
+        if baseline is not None:
+            # A finding's reported line can sit outside the changed lines
+            # (a long sentence's start line, a list item's end line), so
+            # compare the whole finding sets instead of trusting lines:
+            # pre-existing findings stay exempt, new ones still count.
+            try:
+                before = _hard_counts(baseline, linter)
+            except OSError as exc:
+                return note(f"ste-md-guard: could not run ste-lint.py ({exc}).")
+            kept = []
+            for v in hard:
+                key = _finding_key(v)
+                if before[key]:
+                    before[key] -= 1  # already present in the original document
+                else:
+                    kept.append(v)
+            hard = kept
         if hard:
             listing = "\n".join(
                 f"line {v.get('line')}: {v.get('rule')}: {v.get('message')}"
