@@ -75,7 +75,7 @@ Connection::Connection(pid_t pid, pid_t pgid)
     m_notifier->start();
     connect(
       this,
-      &Connection::staged,
+      &Connection::buffered,
       this,
       &Connection::startFlushThread,
       Qt::QueuedConnection
@@ -914,11 +914,11 @@ Connection::startFlushThread() {
   if (m_flush != nullptr) {
     return;
   }
-  FlushThread* flush = new FlushThread(staging, m_flushBusy, m_buffer, this);
+  FlushThread* flush = new FlushThread(clientBuffer, m_buffer, this);
   connect(flush, &QThread::finished, this, [this, flush]() {
     m_flush = nullptr;
     flush->deleteLater();
-    if (!staging.empty()) {
+    if (!clientBuffer.empty()) {
       startFlushThread();
     }
   });
@@ -955,20 +955,17 @@ Connection::send(Blight::header_t header, Blight::data_t data, ssize_t size) {
 
     const bool hasRoom = (socket->poll(POLLOUT) & POLLOUT) != 0;
 
-    if (
-      !staging.empty() || m_flushBusy.load(std::memory_order_acquire) ||
-      !hasRoom
-    ) {
-      if (!staging.write(frame.data(), frameSize)) {
+    if (!clientBuffer.empty() || !hasRoom) {
+      if (!clientBuffer.write(frame.data(), frameSize)) {
         C_WARNING(
-          "Staging buffer full ("
-          << staging.size() << " bytes staged, " << frameSize
-          << " byte frame refused, cap " << SegmentedRingBuffer::MAX_BYTES
-          << " bytes), force-closing connection " << id()
+          "Client buffer full (" << clientBuffer.size() << " bytes buffered, "
+                                 << frameSize << " byte frame refused, cap "
+                                 << SegmentedRingBuffer::MAX_BYTES
+                                 << " bytes), force-closing connection " << id()
         );
         forceClose = true;
       } else {
-        emit staged();
+        emit buffered();
         return true;
       }
     } else {

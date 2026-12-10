@@ -93,12 +93,12 @@ SegmentedRingBuffer::write(const void* data, size_t count) {
   const uint32_t start = head.load(std::memory_order_relaxed);
   const char* bytes = static_cast<const char*>(data);
 
-  std::vector<char*> staged(SLOT_COUNT, nullptr);
+  std::vector<char*> slotSegments(SLOT_COUNT, nullptr);
   uint32_t cursor = start;
   size_t remaining = count;
   while (remaining > 0) {
     uint32_t slot = slot_of(cursor);
-    char* segment = staged[slot];
+    char* segment = slotSegments[slot];
     if (segment == nullptr) {
       segment = segments[slot].load(std::memory_order_acquire);
       if (segment == nullptr) {
@@ -108,7 +108,7 @@ SegmentedRingBuffer::write(const void* data, size_t count) {
       if (segment == nullptr) {
         return false;
       }
-      staged[slot] = segment;
+      slotSegments[slot] = segment;
     }
     size_t room = SEGMENT_SIZE - offset_of(cursor);
     size_t chunk = remaining < room ? remaining : room;
@@ -206,6 +206,37 @@ SegmentedRingBuffer::read(void* buf, size_t count) {
     return copied;
   }
   return 0;
+}
+
+size_t
+SegmentedRingBuffer::peek(void* buf, size_t count, uint32_t& tail) {
+  if (
+    count == 0 || count > MAX_BYTES ||
+    m_interrupted.load(std::memory_order_acquire)
+  ) {
+    return 0;
+  }
+  std::optional<uint32_t> t = peekTail();
+  if (!t.has_value()) {
+    return 0;
+  }
+  uint32_t start = *t;
+  size_t avail = occupancy();
+  size_t n = count < avail ? count : avail;
+  if (copy_out(static_cast<char*>(buf), start, n) != n) {
+    return 0;
+  }
+  tail = start;
+  return n;
+}
+
+void
+SegmentedRingBuffer::consume(uint32_t tail, size_t count) {
+  if (count == 0) {
+    return;
+  }
+  releaseTail(tail + static_cast<uint32_t>(count) - 1);
+  reclaim_after_read(tail, static_cast<uint32_t>(count));
 }
 
 void

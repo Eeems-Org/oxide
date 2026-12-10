@@ -81,7 +81,7 @@ public:
 signals:
   void finished();
   void focused();
-  void staged();
+  void buffered();
 
 public slots:
   void close();
@@ -104,8 +104,7 @@ private:
   std::map<Blight::surface_id_t, std::shared_ptr<Surface>> surfaces;
   std::map<unsigned short, DeviceInputBuffer> m_inputBuffers;
   std::atomic_flag m_closed = ATOMIC_FLAG_INIT;
-  SegmentedRingBuffer staging;
-  std::atomic<bool> m_flushBusy{false};
+  SegmentedRingBuffer clientBuffer;
   std::mutex m_sendMutex;
   FlushThread* m_flush = nullptr;
   QTimer m_notRespondingTimer;

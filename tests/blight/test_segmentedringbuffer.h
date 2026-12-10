@@ -16,4 +16,5 @@ private slots:
   void testInterruptStopsReads();
   void testNewerLapSlotNotReclaimed();
   void testSustainedLoadKeepsMemoryBounded();
+  void testPeekThenConsume();
 };

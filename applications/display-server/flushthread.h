@@ -17,8 +17,7 @@ class FlushThread : public QThread {
 
 public:
   FlushThread(
-    SegmentedRingBuffer& staging,
-    std::atomic<bool>& flushBusy,
+    SegmentedRingBuffer& clientBuffer,
     std::shared_ptr<BlightProtocol::DuplexRingSocket> socket,
     QPointer<Connection> connection
   );
@@ -29,8 +28,9 @@ protected:
   void run();
 
 private:
-  SegmentedRingBuffer& m_staging;
-  std::atomic<bool>& m_flushBusy;
+  void queueConnectionClose();
+
+  SegmentedRingBuffer& m_clientBuffer;
   std::shared_ptr<BlightProtocol::DuplexRingSocket> m_socket;
   QPointer<Connection> m_connection;
   std::atomic<bool> m_stop{false};

@@ -253,3 +253,22 @@ TestSegmentedRingBuffer::testNewerLapSlotNotReclaimed() {
   QCOMPARE(buffer.read(lastByte.data(), 1), static_cast<size_t>(1));
   QCOMPARE(lastByte[0], extra[0]);
 }
+
+void
+TestSegmentedRingBuffer::testPeekThenConsume() {
+  SegmentedRingBuffer buffer;
+  const size_t size = 1024;
+  std::vector<uint8_t> frame = makePattern(size);
+  QVERIFY(buffer.write(frame.data(), frame.size()));
+
+  std::vector<uint8_t> out(size);
+  uint32_t tail = 0;
+  QCOMPARE(buffer.peek(out.data(), size, tail), size);
+  QVERIFY(std::equal(frame.begin(), frame.end(), out.begin()));
+
+  QCOMPARE(buffer.size(), size);
+
+  buffer.consume(tail, size);
+  QCOMPARE(buffer.size(), static_cast<size_t>(0));
+  QCOMPARE(buffer.room(), SegmentedRingBuffer::MAX_BYTES);
+}

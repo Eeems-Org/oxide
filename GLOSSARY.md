@@ -52,6 +52,10 @@ _Avoid_: flexible app
 Codename for the display server executable/folder. Runs as root via systemd, starts before Tarnish. Provides the `codes.eeems.blight1.Compositor` D-Bus interface for surface/input/output management on the e-ink display.
 _Avoid_: display server (too generic), compositor (the interface name)
 
+**Client Buffer**:
+The client buffer is the `SegmentedRingBuffer` on `Connection`. It holds message frames for a client. It takes a frame when the wire ring (`buffer1`) is full. The flush thread drains the buffer verbatim. It consumes a frame only after the wire write, so occupancy covers frames still in flight. Capacity is fixed at 1 MiB (256 slots × 4 KiB).
+_Avoid_: staging buffer, staging ring
+
 **Current Application**:
 The **Foreground Application** currently holding input focus.
 _Avoid_: focused app, frontmost app
