@@ -41,11 +41,11 @@ clean: clean-base
 
 .NOTPARALLEL: release
 .PHONY: release
-release: clean-base install
+release: clean-base qmake install
 
-.NOTPARALLEL: install
-.PHONY: install
-install: build $(DIST)
+.NOTPARALLEL: qmake
+.PHONY: qmake
+qmake: build
 	# Force sentry makefile to regenerate so that install targets get added when being build in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/sentry && make qmake
 	# Force cpptrace/sentry makefile to regenerate so that install targets get added when being built in vbuild
@@ -58,6 +58,10 @@ install: build $(DIST)
 	cd $(BUILD)/$(BUILDNAME)/shared/libblight_protocol && make qmake
 	# Force libghostty-vt makefile to regenerate so that install targets get added when being built in vbuild
 	cd $(BUILD)/$(BUILDNAME)/shared/libghostty-vt && make qmake
+
+.NOTPARALLEL: install
+.PHONY: install
+install: build $(DIST)
 	INSTALL_ROOT=$(DIST) $(MAKE) --output-sync=target -C $(BUILD)/$(BUILDNAME) install
 
 .PHONY: build
