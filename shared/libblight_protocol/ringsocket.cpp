@@ -351,7 +351,7 @@ namespace BlightProtocol {
       default:
         revents |= POLLERR;
         errno = EBADF;
-        return -1;
+        return revents;
     }
     return revents;
   }
