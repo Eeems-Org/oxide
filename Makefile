@@ -197,7 +197,7 @@ ifeq ($(strip $(shell cat $(BUILD)/$(BUILDNAME)/.features 2>/dev/null)),$(strip 
 else
 .PHONY: $(BUILD)/$(BUILDNAME)/.features
 endif
-$(BUILD)/$(BUILDNAME)/.features:
+$(BUILD)/$(BUILDNAME)/.features: $(BUILD)/$(BUILDNAME)
 	printf '%s\n' '$(CONFIG)' > $(BUILD)/$(BUILDNAME)/.features
 
 $(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME) $(BUILD)/$(BUILDNAME)/.features
