@@ -712,6 +712,30 @@ namespace FB {
     return maybe;
   }
   Blight::WaveformMode mxcfb_to_blight_waveform(int waveform) {
+    /*
+     0 INIT                 Display init; drives every pixel to white,
+                            full-screen flash.
+     1 DU                   Monochrome (black/white) for menus, text and pen; no
+                            flash, low ghosting, fast.
+     2 GC16                 High-quality 15/16-level grayscale; full-screen
+                            flash, very low ghosting.
+     3 GL16                 Grayscale text on white; local update when
+                            white->white, global when using 16 gray levels;
+                            anti-aliased text, reduced flash, medium ghosting.
+     4 GLR16                Grayscale text, global update (all pixels
+                            refreshed); reduced flash and image artifacts, low
+     ghosting.
+     5 GLD16                Grayscale text and graphics, global update, fewer
+                            artifacts than GLR16, low ghosting.
+     6 A2                   Fast two-color (black/white) page flip; partial
+                            update of changed pixels only, cannot produce gray,
+                            medium ghosting.
+     7 DU4                  Anti-aliased text for menus/touch/pen; drives a
+                            small set of gray levels, no flash.
+     8 UNKNOWN / HIGHLIGHT  highlight/fast flashing gray update with several
+                            gray levels.
+     9 INIT2                Heavy full-screen flashing, delta-style refresh.
+     */
     switch (waveform) {
       case 0: // INIT
       case 9: // INIT2
@@ -719,11 +743,10 @@ namespace FB {
       case 1: // DU
       case 7: // DU4
         return Blight::WaveformMode::UltraFast;
-      case 2: // GC16
-        return Blight::WaveformMode::Fast;
       case 3: // GL16
       case 8: // UNKNOWN / HIGHLIGHT
         return Blight::WaveformMode::Content;
+      case 2: // GC16
       case 4: // GLR16
       case 5: // GLD16
         return Blight::WaveformMode::UI;
