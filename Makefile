@@ -171,7 +171,18 @@ build-rmppure: _build-rmppure
 
 .PHONY: build-amd64
 build-amd64: BUILDNAME=oxide-amd64
-build-amd64: install
+build-amd64: build
+
+.PHONY: run-amd64
+run-amd64: BUILDNAME=oxide-amd64
+run-amd64: build-amd64
+	cd $(BUILD)/$(BUILDNAME)
+	export LD_LIBRARY_PATH="shared/liboxide:shared/libblight:shared/libblight_protocol:shared/libghostty-vt/lib:shared/cpptrace/lib"
+	export QT_QPA_PLATFORM_PLUGIN_PATH="shared/qpa"
+	applications/display-server/blight --break-lock &
+	export DBUS_SYSTEM_BUS_ADDRESS="$$DBUS_SESSION_BUS_ADDRESS"
+	applications/system-service/tarnish --break-lock &
+	wait
 
 .PHONY: _build-%
 _build-%: $(DIST)
@@ -199,12 +210,12 @@ ifneq ($(strip $(shell cat $(BUILD)/$(BUILDNAME)/.config 2>/dev/null)),$(strip $
 .PHONY: $(BUILD)/$(BUILDNAME)/.config
 $(BUILD)/$(BUILDNAME)/.config: $(BUILD)/$(BUILDNAME)
 	printf '%s\n' '$(CONFIG)' > $(BUILD)/$(BUILDNAME)/.config
+	rm -f $(BUILD)/$(BUILDNAME)/*/*/*.gch/c++
 
 $(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME) $(BUILD)/$(BUILDNAME)/.config
 endif
 $(BUILD)/$(BUILDNAME)/Makefile:
 	cd $(BUILD)/$(BUILDNAME) && qmake -r $(CONFIG) $(CURDIR)
-	rm -f */*/*.gch/c++
 
 $(BUILD)/package:
 	mkdir -p $(BUILD)/package
