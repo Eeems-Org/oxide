@@ -6,11 +6,11 @@
 #pragma once
 #include <libblight_protocol.h>
 #include <libblight_protocol/ringsocket.h>
-#include <linux/input.h>
 
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <linux/input.h>
 #include <map>
 #include <memory>
 #include <thread>

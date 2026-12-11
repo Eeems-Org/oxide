@@ -4,6 +4,7 @@ QT += dbus
 
 CONFIG += c++17
 CONFIG += qml_debug
+CONFIG += precompile_header
 CONFIG(release, debug|release){
     CONFIG += qtquickcompiler
 }

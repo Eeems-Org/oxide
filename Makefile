@@ -13,6 +13,8 @@ PODMAN?=podman
 
 ifneq ($(filter debug,$(FEATURES)),)
 CONFIG += CONFIG+="debug"
+else
+CONFIG += CONFIG+="release"
 endif
 ifneq ($(filter sentry,$(FEATURES)),)
 CONFIG += DEFINES+=SENTRY
@@ -193,15 +195,16 @@ $(BUILD)/.nobackup: $(BUILD)
 $(BUILD)/$(BUILDNAME): $(BUILD)/.nobackup
 	mkdir -p $(BUILD)/$(BUILDNAME)
 
-ifeq ($(strip $(shell cat $(BUILD)/$(BUILDNAME)/.features 2>/dev/null)),$(strip $(CONFIG)))
-else
-.PHONY: $(BUILD)/$(BUILDNAME)/.features
-endif
-$(BUILD)/$(BUILDNAME)/.features: $(BUILD)/$(BUILDNAME)
-	printf '%s\n' '$(CONFIG)' > $(BUILD)/$(BUILDNAME)/.features
+ifneq ($(strip $(shell cat $(BUILD)/$(BUILDNAME)/.config 2>/dev/null)),$(strip $(CONFIG)))
+.PHONY: $(BUILD)/$(BUILDNAME)/.config
+$(BUILD)/$(BUILDNAME)/.config: $(BUILD)/$(BUILDNAME)
+	printf '%s\n' '$(CONFIG)' > $(BUILD)/$(BUILDNAME)/.config
 
-$(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME) $(BUILD)/$(BUILDNAME)/.features
+$(BUILD)/$(BUILDNAME)/Makefile: $(BUILD)/$(BUILDNAME) $(BUILD)/$(BUILDNAME)/.config
+endif
+$(BUILD)/$(BUILDNAME)/Makefile:
 	cd $(BUILD)/$(BUILDNAME) && qmake -r $(CONFIG) $(CURDIR)
+	rm -f */*/*.gch/c++
 
 $(BUILD)/package:
 	mkdir -p $(BUILD)/package
