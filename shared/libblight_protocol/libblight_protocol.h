@@ -72,19 +72,6 @@ namespace BlightProtocol {
     Format_BGR888,
   } BlightImageFormat;
 
-  // typedef enum {
-  //   INIT = 0,
-  //   DU = 1,
-  //   GC16 = 2,
-  //   GL16 = 3,
-  //   GLR16 = 4,
-  //   GLD16 = 5,
-  //   A2 = 6,
-  //   DU4 = 7,
-  //   UNKNOWN = 8,
-  //   INIT2 = 9,
-  // } BlightWaveform;
-
   /*!
    * \brief Waveform to use for a repaint
    */
